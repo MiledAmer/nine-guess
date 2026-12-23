@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffc53d">
+<title>Nine Guess</title>
+<style>
+:root { --ink: #1d1a39; --sun: #ffc53d; --paper: #fffaf0; --green: #0b6b4f; --red: #b3261e; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--sun); color: var(--ink); font: 17px/1.35 ui-rounded, "Trebuchet MS", system-ui, sans-serif; }
+main { max-width: 480px; margin: auto; }
+form, section { min-height: 100dvh; display: flex; flex-direction: column; padding: calc(12px + env(safe-area-inset-top)) 16px calc(12px + env(safe-area-inset-bottom)); }
+h1 { font-size: 52px; line-height: .95; margin: 8px 0; letter-spacing: -.03em; }
+h2 { font-size: 30px; line-height: 1.15; margin: 8px 0; text-wrap: balance; overflow-wrap: anywhere; }
+p { margin: 8px 0; }
+button, input, select { font: inherit; color: var(--ink); border: 3px solid var(--ink); border-radius: 12px; padding: 8px 14px; min-height: 50px; width: 100%; touch-action: manipulation; }
+input, select { background: var(--paper); }
+button { cursor: pointer; font-weight: 700; }
+.quiet { background: transparent; margin-top: auto; margin-bottom: 10px; }
+.quiet + .main { margin-top: 0; }
+.main { background: var(--ink); color: var(--paper); margin-top: auto; position: sticky; bottom: calc(12px + env(safe-area-inset-bottom)); flex-shrink: 0; }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+label { display: block; margin-bottom: 10px; font-weight: 700; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.top { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; }
+.top span:first-child { overflow-wrap: anywhere; }
+#clock { font-variant-numeric: tabular-nums; }
+#clock.low { color: var(--red); }
+#question { font-size: 21px; margin: 4px 0; }
+#answers { display: grid; gap: 4px; margin-bottom: 10px; }
+#answers button { min-height: 44px; padding: 3px 12px; background: var(--paper); display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; line-height: 1.15; }
+#answers button span:last-child { white-space: nowrap; }
+#answers button[aria-pressed=true] { background: var(--green); color: #fff; }
+#answers .trap { border-color: var(--red); color: var(--red); }
+#answers .trap[aria-pressed=true] { background: var(--red); color: #fff; }
+.round { font-size: 40px; font-weight: 700; line-height: 1.1; letter-spacing: -.02em; }
+#bars { list-style: none; padding: 0; margin: 12px 0 16px; display: grid; gap: 12px; font-weight: 700; }
+.track { height: 22px; margin-top: 4px; background: var(--paper); border: 3px solid var(--ink); border-radius: 8px; overflow: hidden; }
+.fill { height: 100%; background: var(--green); }
+.fill.minus { background: var(--red); }
+#timer { height: 16px; flex-shrink: 0; }
+#timeLeft { transition: width .2s linear; }
+</style>
+</head>
+<body>
+<main>
+  <form id="setup">
+    <h1>Nine Guess</h1>
+    <p>One phone, 2 to 4 players. One player reads the question and taps the answers the other says out loud.</p>
+    <div class="pair">
+      <label>Players <select id="count"><option selected>2</option><option>3</option><option>4</option></select></label>
+      <label>Rounds <select id="rounds"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></label>
+    </div>
+    <label>Player 1 name <input class="name" maxlength="20" required autocomplete="off"></label>
+    <label>Player 2 name <input class="name" maxlength="20" required autocomplete="off"></label>
+    <label>Player 3 name <input class="name" maxlength="20" required autocomplete="off"></label>
+    <label>Player 4 name <input class="name" maxlength="20" required autocomplete="off"></label>
+    <button class="main">Start game</button>
+  </form>
+
+  <section id="scores" hidden>
+    <h2 id="round" class="round" tabindex="-1"></h2>
+    <p id="kind"></p>
+    <ul id="bars" aria-label="Scores"></ul>
+    <button id="quit" class="quiet">Quit game</button>
+    <button id="go" class="main"></button>
+  </section>
+
+  <section id="play" hidden>
+    <div class="top"><span id="who"></span><span id="clock" role="timer"></span></div>
+    <div id="timer" class="track" aria-hidden="true"><div id="timeLeft"></div></div>
+    <h2 id="question" tabindex="-1"></h2>
+    <div id="answers"></div>
+    <button id="start" class="main">Start</button>
+    <button id="stop" class="main"></button>
+  </section>
+</main>
+
+<!--
+One question per line:  level;question;1-point answers;2-point answers;5-point answers;trap
+Level is E, M or H. The trap (a tempting wrong answer) is optional. The game adds "Name" in front of the question.
+Each line needs at least 10 answers: 3 or more worth 1 point, 4 or more worth 2, and 2 or more worth 5.
+-->
+<script id="questions" type="text/plain">
+M;countries in South America;Brazil,Argentina,Colombia,Chile,Peru;Venezuela,Uruguay,Ecuador,Bolivia,Paraguay;Guyana,Suriname;Mexico
+M;countries in the European Union;France,Germany,Italy,Spain,Portugal,Netherlands,Belgium,Greece,Sweden;Poland,Ireland,Austria,Denmark,Finland,Croatia,Romania,Hungary,Czechia,Bulgaria;Slovenia,Slovakia,Malta,Cyprus,Estonia,Latvia,Lithuania,Luxembourg;Switzerland
+M;countries in Africa;Egypt,South Africa,Morocco,Nigeria,Kenya;Algeria,Tunisia,Ghana,Senegal,Ethiopia,Cameroon,Libya,Uganda,Tanzania,Zimbabwe,Ivory Coast;Burundi,Lesotho,Djibouti,Gabon,Eritrea,Benin
+E;countries in Asia;China,Japan,India,South Korea,Thailand,Vietnam;Pakistan,Indonesia,Saudi Arabia,Philippines,Nepal,Malaysia,Mongolia,Jordan,Cambodia;Bhutan,Brunei,Laos,Kyrgyzstan,Tajikistan
+M;members of the Arab League;Egypt,Saudi Arabia,Morocco,Lebanon,Qatar;Tunisia,Algeria,Iraq,United Arab Emirates,Kuwait,Jordan,Syria,Libya,Yemen;Oman,Bahrain,Mauritania,Djibouti,Comoros,Somalia;Iran
+E;US states;California,Texas,Florida,New York,Hawaii,Alaska;Arizona,Nevada,Georgia,Colorado,Ohio,Virginia,Utah,Oregon,Louisiana;Delaware,Idaho,Rhode Island,Nebraska,Vermont,Wyoming;Washington DC
+H;provinces or territories of Canada;Quebec,Ontario,British Columbia,Alberta;Nova Scotia,Manitoba,Saskatchewan,Yukon,New Brunswick;Nunavut,Northwest Territories,Prince Edward Island,Newfoundland and Labrador;Vancouver
+H;island countries;Japan,Cuba,Jamaica,Iceland,Madagascar,New Zealand;Sri Lanka,Malta,Cyprus,Philippines,Indonesia,Bahamas,Fiji,Maldives,Singapore,Trinidad and Tobago;Comoros,Tuvalu,Palau,Saint Lucia,Vanuatu;Greenland
+M;countries with a Mediterranean coast;Italy,Spain,Greece,France,Egypt,Turkey;Tunisia,Croatia,Lebanon,Morocco,Algeria,Libya,Malta,Cyprus;Albania,Montenegro,Slovenia,Syria;Portugal
+E;capital cities in Europe;Paris,London,Rome,Madrid,Berlin,Lisbon;Athens,Vienna,Brussels,Amsterdam,Prague,Dublin,Warsaw,Budapest,Oslo;Tallinn,Ljubljana,Vilnius,Skopje,Chisinau,Bratislava;Istanbul
+E;signs of the Western zodiac;Leo,Gemini,Cancer,Scorpio;Aries,Virgo,Libra,Taurus,Pisces,Aquarius;Capricorn,Sagittarius
+M;animals of the Chinese zodiac;Dragon,Tiger,Rat,Snake;Monkey,Horse,Dog,Pig,Rabbit,Rooster;Ox,Goat;Cat
+H;letters of the Greek alphabet;Alpha,Beta,Gamma,Delta,Omega;Pi,Sigma,Theta,Lambda,Epsilon,Omicron,Phi;Upsilon,Xi,Nu,Iota,Rho,Zeta
+M;code words of the NATO alphabet;Alpha,Bravo,Charlie,Delta,Echo,Tango;Foxtrot,Romeo,Zulu,Hotel,Oscar,Whiskey,Sierra,Victor;Lima,Quebec,Uniform,Yankee,Kilo,Papa
+M;NBA teams;Lakers,Chicago Bulls,Golden State Warriors,Boston Celtics,Miami Heat;New York Knicks,Brooklyn Nets,San Antonio Spurs,Dallas Mavericks,Toronto Raptors,Houston Rockets,Phoenix Suns;Charlotte Hornets,Indiana Pacers,Utah Jazz,Memphis Grizzlies,Sacramento Kings
+M;men's football World Cup hosts (1930 to 2026);Brazil,Qatar,France,Germany,Russia;South Africa,Italy,Spain,United States,Mexico,Japan,South Korea,England,Argentina;Uruguay,Chile,Sweden,Switzerland,Canada;Portugal
+M;European Cup or Champions League winners (up to 2025);Real Madrid,Barcelona,Liverpool,Bayern Munich,AC Milan;Chelsea,Manchester United,Manchester City,Inter Milan,Paris Saint-Germain,Juventus,Ajax,Porto,Borussia Dortmund;Steaua Bucharest,Red Star Belgrade,Nottingham Forest,Feyenoord,Hamburg,Aston Villa,PSV Eindhoven;Arsenal
+H;men's Ballon d'Or winners (up to 2025);Lionel Messi,Cristiano Ronaldo,Zinedine Zidane,Ronaldinho,Karim Benzema;Luka Modric,Kaka,Ronaldo Nazario,Johan Cruyff,Michel Platini,Marco van Basten,Rodri,Ousmane Dembele,Luis Figo;George Best,Pavel Nedved,Andriy Shevchenko,Lev Yashin,Matthias Sammer;Neymar
+E;sports at the Paris 2024 Olympics;Swimming,Football,Basketball,Tennis,Gymnastics,Boxing;Judo,Volleyball,Rowing,Table tennis,Fencing,Archery,Badminton,Handball,Sailing;Modern pentathlon,Skateboarding,Breaking,Taekwondo,Sport climbing;Cricket
+E;Pixar feature films (up to 2025);Toy Story,Finding Nemo,Cars,The Incredibles,Up;Ratatouille,WALL-E,Inside Out,Monsters Inc,Coco,Brave,Soul,Finding Dory;Onward,Luca,Elemental,A Bug's Life,The Good Dinosaur,Elio;Shrek
+E;Walt Disney Animation films;The Lion King,Frozen,Aladdin,Snow White,Cinderella;Moana,Bambi,Tangled,Dumbo,Zootopia,Pinocchio,Mulan,Hercules;Bolt,Treasure Planet,The Black Cauldron,Brother Bear;Anastasia
+M;James Bond films;Skyfall,Goldfinger,Casino Royale,Dr. No,GoldenEye;No Time to Die,Spectre,Live and Let Die,Moonraker,Octopussy,Thunderball,Die Another Day;The Living Daylights,Licence to Kill,For Your Eyes Only,A View to a Kill
+E;Marvel superheroes;Spider-Man,Iron Man,Hulk,Thor,Captain America;Black Panther,Wolverine,Black Widow,Doctor Strange,Ant-Man,Deadpool,Daredevil;Hawkeye,Moon Knight,Silver Surfer,Shang-Chi;Batman
+E;Harry Potter characters;Harry Potter,Hermione Granger,Ron Weasley,Dumbledore,Voldemort,Hagrid;Draco Malfoy,Severus Snape,Sirius Black,Dobby,Neville Longbottom,Luna Lovegood,Bellatrix Lestrange,Professor McGonagall;Cho Chang,Cedric Diggory,Gilderoy Lockhart,Dolores Umbridge,Remus Lupin;Gandalf
+H;Taylor Swift studio albums (up to 2025);1989,Red,Fearless,Lover;Midnights,Reputation,Folklore,Speak Now,Evermore;Taylor Swift,The Tortured Poets Department,The Life of a Showgirl
+M;US presidents;Barack Obama,Donald Trump,Joe Biden,George Washington,Abraham Lincoln,John F. Kennedy;Bill Clinton,Ronald Reagan,Richard Nixon,George W. Bush,Jimmy Carter,Thomas Jefferson,Franklin D. Roosevelt,Harry Truman;James Polk,Calvin Coolidge,William Taft,Millard Fillmore,Chester Arthur;Benjamin Franklin
+H;plays by Shakespeare;Romeo and Juliet,Hamlet,Macbeth,Othello;King Lear,A Midsummer Night's Dream,The Merchant of Venice,The Tempest,Julius Caesar,Twelfth Night,Much Ado About Nothing;Coriolanus,Cymbeline,Titus Andronicus,Pericles;Doctor Faustus
+M;Greek gods and goddesses;Zeus,Poseidon,Hades,Athena,Aphrodite;Apollo,Ares,Hermes,Artemis,Hera,Dionysus;Hephaestus,Demeter,Hestia,Persephone;Jupiter
+M;bones in the human body;Skull,Rib,Femur,Kneecap (patella),Jawbone (mandible);Collarbone (clavicle),Shoulder blade (scapula),Pelvis,Tibia,Fibula,Humerus,Radius,Ulna;Sternum,Coccyx,Stapes,Scaphoid;Achilles
+H;chemical elements;Oxygen,Hydrogen,Gold,Silver,Iron,Carbon;Helium,Nitrogen,Copper,Sodium,Neon,Zinc,Calcium;Tungsten,Krypton,Bismuth,Xenon,Beryllium;Steel
+M;mammals that live in the sea;Dolphin,Blue whale,Seal,Orca;Sea lion,Walrus,Sperm whale,Narwhal,Beluga,Manatee,Humpback whale;Dugong,Porpoise,Minke whale,Sea otter;Shark
+E;dog breeds;Labrador,German Shepherd,Poodle,Bulldog,Chihuahua;Husky,Golden Retriever,Rottweiler,Beagle,Dalmatian,Pug,Dobermann,Border Collie;Shih Tzu,Akita,Weimaraner,Basenji,Whippet
+E;vegetables;Carrot,Potato,Onion,Broccoli,Cabbage;Spinach,Cauliflower,Lettuce,Celery,Leek,Beetroot,Radish,Asparagus;Artichoke,Kale,Turnip,Parsnip,Fennel;Tomato (it's a fruit)
+E;types of pasta;Spaghetti,Penne,Lasagne,Macaroni,Ravioli;Fusilli,Linguine,Tagliatelle,Fettuccine,Farfalle,Rigatoni,Cannelloni,Tortellini;Orecchiette,Bucatini,Conchiglie,Pappardelle;Risotto
+M;cheeses;Mozzarella,Cheddar,Parmesan,Feta,Brie;Camembert,Gouda,Halloumi,Ricotta,Roquefort,Gorgonzola,Emmental,Mascarpone;Manchego,Pecorino,Stilton,Gruyere,Munster
+M;currencies;Dollar,Euro,Pound,Yen;Peso,Rupee,Franc,Yuan,Dirham,Krona,Dinar;Baht,Zloty,Forint,Won,Rand
+E;car brands;Toyota,BMW,Mercedes,Ford,Audi,Ferrari;Honda,Volkswagen,Tesla,Nissan,Hyundai,Renault,Volvo,Porsche;Lancia,Dacia,Subaru,Seat,Bugatti;Michelin
+M;instruments in an orchestra;Violin,Flute,Trumpet,Cello;Clarinet,Harp,Trombone,Oboe,Viola,Tuba,Double bass;Bassoon,Piccolo,French horn,Timpani,Cor anglais
+H;programming languages;Python,JavaScript,Java,C++;PHP,Ruby,Swift,Kotlin,Go,Rust,Perl;Haskell,Fortran,COBOL,Erlang;HTML
+E;board games;Monopoly,Chess,Scrabble,Cluedo;Risk,Checkers,Snakes and Ladders,Catan,Battleship,Trivial Pursuit,Backgammon;Carcassonne,Pandemic,Ticket to Ride,Go,Mancala;Poker
+E;countries in Europe;France,Spain,Italy,Germany;Poland,Greece,Norway,Portugal,Switzerland;Moldova,Andorra,San Marino,Liechtenstein;Morocco
+M;countries in Central America or the Caribbean;Cuba,Jamaica,Panama,Costa Rica;Honduras,Guatemala,Nicaragua,Haiti,Dominican Republic;Belize,Grenada,Dominica,Barbados;Puerto Rico
+H;countries in Oceania;Australia,New Zealand,Fiji;Samoa,Tonga,Papua New Guinea,Solomon Islands;Kiribati,Nauru,Tuvalu,Palau,Vanuatu;Tahiti
+M;capital cities in Asia;Tokyo,Beijing,Bangkok,New Delhi;Seoul,Hanoi,Jakarta,Manila,Kuala Lumpur;Ulaanbaatar,Thimphu,Tashkent,Vientiane;Shanghai
+H;capital cities in Africa;Cairo,Nairobi,Tunis,Algiers;Rabat,Accra,Dakar,Addis Ababa,Tripoli;Lusaka,Kigali,Windhoek,Antananarivo;Casablanca
+M;capital cities in the Americas;Washington DC,Buenos Aires,Mexico City,Ottawa;Lima,Santiago,Havana,Bogota,Caracas;Tegucigalpa,Paramaribo,Managua,Asuncion;Rio de Janeiro
+E;cities in France;Paris,Marseille,Lyon,Nice;Bordeaux,Toulouse,Lille,Strasbourg,Nantes;Dijon,Rennes,Limoges,Grenoble;Geneva
+E;cities in Italy;Rome,Milan,Venice,Naples;Florence,Turin,Bologna,Verona,Pisa;Bari,Trieste,Perugia,Cagliari;Lugano
+E;cities in Spain;Madrid,Barcelona,Seville,Valencia;Malaga,Bilbao,Granada,Zaragoza,Cordoba;Murcia,Valladolid,Salamanca,Santander;Porto
+E;cities in Germany;Berlin,Munich,Hamburg,Frankfurt;Cologne,Dortmund,Stuttgart,Dresden,Leipzig;Bonn,Mannheim,Kiel,Augsburg;Vienna
+E;cities in England;London,Manchester,Liverpool,Birmingham;Leeds,Newcastle,Bristol,Sheffield,Oxford;Norwich,Exeter,Derby,Carlisle;Cardiff
+E;cities in the United States;New York,Los Angeles,Chicago,Miami;Boston,Seattle,Houston,San Francisco,Las Vegas;Tulsa,Omaha,Boise,Milwaukee;Toronto
+M;cities in Japan;Tokyo,Osaka,Kyoto,Hiroshima;Nagasaki,Yokohama,Sapporo,Kobe;Fukuoka,Sendai,Nara,Kawasaki;Busan
+M;cities in India;Mumbai,New Delhi,Kolkata,Bangalore;Chennai,Hyderabad,Jaipur,Agra;Pune,Lucknow,Surat,Varanasi;Karachi
+M;cities in China;Beijing,Shanghai,Hong Kong,Wuhan;Guangzhou,Shenzhen,Chengdu,Xi'an;Harbin,Nanjing,Tianjin,Chongqing;Kyoto
+E;cities in Australia;Sydney,Melbourne,Perth;Brisbane,Adelaide,Canberra,Darwin;Hobart,Cairns,Newcastle,Geelong;Auckland
+M;cities in Brazil;Rio de Janeiro,Sao Paulo,Brasilia;Salvador,Recife,Fortaleza,Manaus;Porto Alegre,Curitiba,Belo Horizonte,Natal;Buenos Aires
+E;cities in Canada;Toronto,Montreal,Vancouver;Ottawa,Quebec City,Calgary,Edmonton;Winnipeg,Halifax,Regina,Saskatoon;Seattle
+M;cities in Turkey;Istanbul,Ankara,Antalya;Izmir,Bursa,Bodrum,Trabzon;Konya,Adana,Gaziantep,Kayseri;Nicosia
+E;cities in Arab countries;Dubai,Cairo,Beirut,Baghdad;Damascus,Casablanca,Doha,Riyadh,Amman;Muscat,Sfax,Aleppo,Oran;Tehran
+E;rivers of the world;Nile,Amazon,Mississippi,Danube;Rhine,Seine,Thames,Ganges,Congo;Mekong,Orinoco,Zambezi,Irrawaddy;Baikal
+H;rivers in Europe;Danube,Seine,Thames;Rhine,Volga,Loire,Tiber,Po;Elbe,Vistula,Tagus,Dnieper;Euphrates
+M;lakes;Lake Victoria,Lake Superior,Lake Como;Lake Michigan,Lake Geneva,Lake Titicaca,Lake Baikal,Loch Ness;Lake Malawi,Lake Tanganyika,Lake Ladoga,Lake Ohrid
+M;famous mountains;Everest,Kilimanjaro,Mont Blanc,Mount Fuji;K2,Matterhorn,Olympus,Denali,Mount Sinai;Aconcagua,Elbrus,Annapurna,Ararat;Grand Canyon
+M;mountain ranges;Himalayas,Alps,Andes,Rocky Mountains;Pyrenees,Atlas,Urals,Carpathians;Karakoram,Hindu Kush,Dolomites,Drakensberg;Sahara
+M;deserts;Sahara,Gobi,Arabian Desert;Kalahari,Atacama,Mojave,Negev;Namib,Taklamakan,Thar,Karakum,Sonoran;Himalaya
+E;seas;Mediterranean Sea,Red Sea,Black Sea,Dead Sea;Caspian Sea,Baltic Sea,Caribbean Sea,North Sea,Adriatic Sea;Coral Sea,Tasman Sea,Barents Sea,Sea of Marmara;Atlantic
+M;Mediterranean islands;Sicily,Cyprus,Crete,Ibiza;Malta,Sardinia,Corsica,Mallorca,Rhodes;Menorca,Djerba,Elba,Gozo;Madeira
+M;Greek islands;Santorini,Mykonos,Crete;Rhodes,Corfu,Zakynthos,Kos;Naxos,Paros,Lesbos,Milos;Capri
+H;Caribbean islands;Jamaica,Cuba,Barbados;Aruba,Puerto Rico,Hispaniola,Martinique;Curacao,Antigua,Guadeloupe,Montserrat;Bermuda
+H;volcanoes;Vesuvius,Etna,Mount Fuji;Kilimanjaro,Mount St Helens,Krakatoa,Stromboli;Popocatepetl,Mauna Loa,Eyjafjallajokull,Cotopaxi,Pinatubo;Everest
+H;US state capitals;Boston,Phoenix,Atlanta;Denver,Austin,Honolulu,Sacramento,Nashville;Boise,Tallahassee,Albany,Montpelier,Pierre;Chicago
+H;countries that border China;India,Russia,Mongolia,North Korea;Nepal,Vietnam,Pakistan,Kazakhstan,Myanmar;Laos,Bhutan,Tajikistan,Kyrgyzstan;Thailand
+H;countries that border Russia;Ukraine,China,Finland;Belarus,Georgia,Kazakhstan,Mongolia,Estonia;Norway,Azerbaijan,North Korea,Lithuania;Sweden
+H;countries or territories that border Brazil;Argentina,Colombia,Peru;Uruguay,Paraguay,Bolivia,Venezuela;Guyana,Suriname,French Guiana;Chile
+H;countries with no coastline;Switzerland,Austria,Nepal;Hungary,Luxembourg,Mongolia,Bolivia,Paraguay;Lesotho,Burundi,Laos,Bhutan,Malawi;Croatia
+E;countries with red in their flag;Japan,Canada,France,China;Turkey,Spain,Germany,Switzerland,Morocco;Latvia,Kenya,Mauritius,Nepal;Greece
+M;countries with a star on their flag;United States,China,Turkey,Morocco;Israel,Vietnam,Algeria,Tunisia,Australia;Ghana,Panama,Suriname,Myanmar;Canada
+M;countries with blue in their flag;France,United States,Greece,Argentina;Sweden,Finland,Iceland,Ukraine,Israel;Estonia,Honduras,Somalia,Botswana;Italy
+M;countries where Spanish is an official language;Spain,Mexico,Argentina,Colombia;Peru,Chile,Cuba,Uruguay,Venezuela;Equatorial Guinea,El Salvador,Honduras,Paraguay;Brazil
+H;countries where French is an official language;France,Belgium,Switzerland,Canada;Senegal,Cameroon,Luxembourg,Ivory Coast,Haiti;Vanuatu,Djibouti,Burundi,Seychelles;Algeria
+H;countries where English is an official language;Canada,Ireland,South Africa,India;Nigeria,Jamaica,Kenya,Singapore,Malta;Fiji,Belize,Namibia,Rwanda;Norway
+M;countries with a king, queen, emperor or other monarch;Spain,Saudi Arabia,Morocco,Japan;Jordan,Sweden,Belgium,Norway,Denmark;Bhutan,Lesotho,Tonga,Eswatini;Portugal
+M;countries in the G20;United States,China,France,Germany;Brazil,India,Japan,Canada,Italy;South Africa,Indonesia,Argentina,South Korea;Nigeria
+M;NATO member countries;United States,France,Germany,Turkey;Canada,Italy,Spain,Poland,Greece;Albania,Montenegro,Iceland,Luxembourg;Austria
+H;Commonwealth member countries;India,Australia,Canada;Jamaica,South Africa,Nigeria,New Zealand,Kenya;Cyprus,Rwanda,Mozambique,Tonga,Belize;United States
+M;countries that drive on the left;Australia,Japan,India,Ireland;South Africa,New Zealand,Thailand,Malta,Cyprus;Indonesia,Suriname,Mozambique,Bhutan;France
+E;countries that start with M;Mexico,Morocco,Malta,Malaysia;Mali,Madagascar,Mongolia,Monaco,Maldives;Micronesia,Malawi,Mauritius,Moldova;Manila
+E;countries that start with S;Spain,Sweden,Switzerland,Syria;Senegal,Serbia,Singapore,Sudan,Somalia;Suriname,Seychelles,Samoa,San Marino;Scandinavia
+E;countries that start with B;Brazil,Belgium,Bulgaria;Bolivia,Bahrain,Bangladesh,Belarus,Bahamas;Burundi,Brunei,Benin,Botswana,Belize;Budapest
+E;countries that start with C;China,Canada,Cuba,Colombia;Chile,Croatia,Cyprus,Cameroon,Costa Rica;Comoros,Chad,Cape Verde,Cambodia;Cairo
+E;countries that start with A;Argentina,Australia,Algeria,Austria;Albania,Angola,Armenia,Afghanistan;Andorra,Azerbaijan,Antigua and Barbuda;Amsterdam
+M;countries that start with N;Netherlands,Norway,Nigeria;New Zealand,Nepal,Niger,North Korea;Nauru,Namibia,Nicaragua,North Macedonia;Normandy
+M;countries that start with T;Turkey,Tunisia,Thailand;Tanzania,Togo,Trinidad and Tobago,Tajikistan;Tonga,Tuvalu,Turkmenistan,Timor-Leste;Tokyo
+M;countries that start with G;Germany,Greece,Ghana;Georgia,Guatemala,Gabon,Gambia,Guinea;Guyana,Grenada,Guinea-Bissau;Greenland
+M;countries that start with P;Portugal,Poland,Peru;Pakistan,Panama,Paraguay,Philippines;Palau,Papua New Guinea,Palestine;Prague
+E;places to visit in Paris;Eiffel Tower,Louvre,Arc de Triomphe,Notre-Dame;Champs-Elysees,Sacre-Coeur,Moulin Rouge,Musee d'Orsay;Pantheon,Catacombs,Les Invalides,Centre Pompidou;Big Ben
+E;places to visit in London;Big Ben,Tower Bridge,Buckingham Palace,London Eye;Hyde Park,British Museum,Trafalgar Square,Piccadilly Circus,Westminster Abbey;Covent Garden,Tate Modern,The Shard,Camden Market;Stonehenge
+M;places to visit in Rome;Colosseum,Trevi Fountain,Vatican Museums;Pantheon,Spanish Steps,Roman Forum,Piazza Navona;Villa Borghese,Trastevere,Castel Sant'Angelo,Appian Way;Leaning Tower
+E;places to visit in New York City;Statue of Liberty,Times Square,Central Park,Empire State Building;Brooklyn Bridge,Wall Street,Broadway,Rockefeller Center;High Line,Guggenheim Museum,Ellis Island,Coney Island;White House
+M;famous monuments;Eiffel Tower,Statue of Liberty,Taj Mahal,Colosseum;Big Ben,Great Wall of China,Petra,Stonehenge,Machu Picchu;Angkor Wat,Chichen Itza,Alhambra,Hagia Sophia;Niagara Falls
+H;famous skyscrapers;Burj Khalifa,Empire State Building,Petronas Towers;Taipei 101,The Shard,Chrysler Building,One World Trade Center;Shanghai Tower,Willis Tower,Bank of China Tower,Merdeka 118;Eiffel Tower
+M;airlines;Emirates,Air France,Qatar Airways,Lufthansa;British Airways,Ryanair,Turkish Airlines,Delta,KLM;Qantas,Cathay Pacific,Avianca,Garuda;Airbus
+H;London Underground lines;Central,Victoria,Piccadilly;Northern,Jubilee,Circle,District;Bakerloo,Metropolitan,Hammersmith & City,Waterloo & City;Oxford Circus
+H;Swiss cantons;Geneva,Zurich,Bern;Vaud,Valais,Ticino,Lucerne;Uri,Schwyz,Jura,Glarus;Lausanne
+H;German federal states;Bavaria,Berlin,Hamburg;Saxony,Hesse,Brandenburg,Bremen;Saarland,Thuringia,Schleswig-Holstein,Lower Saxony;Munich
+H;states of India;Kerala,Punjab,Goa;Gujarat,Rajasthan,Tamil Nadu,Assam;Bihar,Nagaland,Sikkim,Odisha,Telangana;Mumbai
+H;regions of Italy;Tuscany,Sicily,Sardinia;Lombardy,Veneto,Piedmont,Umbria;Molise,Basilicata,Marche,Abruzzo;Naples
+H;autonomous communities of Spain;Catalonia,Andalusia,Madrid;Galicia,Basque Country,Canary Islands,Balearic Islands;Extremadura,La Rioja,Cantabria,Asturias;Seville
+H;current regions of France;Normandy,Brittany,Corsica;Ile-de-France,Occitanie,Grand Est,Nouvelle-Aquitaine;Hauts-de-France,Pays de la Loire,Centre-Val de Loire;Champagne
+M;former Soviet republics;Russia,Ukraine,Georgia;Belarus,Armenia,Kazakhstan,Lithuania,Estonia;Moldova,Turkmenistan,Tajikistan,Kyrgyzstan;Poland
+M;countries that have hosted the Summer Olympics;Greece,China,France,United Kingdom;Japan,Brazil,Australia,Spain,Italy;Finland,Belgium,Mexico,Netherlands;Turkey
+M;cities that have hosted the Summer Olympics;Paris,London,Athens,Beijing;Rio de Janeiro,Tokyo,Sydney,Barcelona,Los Angeles;Helsinki,Antwerp,Melbourne,St. Louis;Madrid
+H;places that have hosted the Winter Olympics;Vancouver,Sochi,Turin;Beijing,Salt Lake City,Albertville,Nagano,Pyeongchang;Lillehammer,Sarajevo,Innsbruck,Squaw Valley;Zurich
+H;countries crossed by the Equator;Ecuador,Brazil,Kenya;Indonesia,Colombia,Uganda,DR Congo;Gabon,Somalia,Republic of the Congo;Peru
+H;countries the Danube flows through or along;Germany,Austria,Hungary;Romania,Serbia,Slovakia,Bulgaria;Croatia,Moldova,Ukraine;Poland
+M;countries with over 100 million people;China,India,United States;Brazil,Russia,Nigeria,Japan,Pakistan;Ethiopia,Philippines,Bangladesh,Vietnam;Germany
+M;very small countries (under 1000 square km);Vatican City,Monaco,Malta;San Marino,Maldives,Singapore,Liechtenstein,Bahrain;Nauru,Tuvalu,Barbados,Palau;Luxembourg
+M;cities in Portugal, Belgium or the Netherlands;Lisbon,Amsterdam,Brussels,Porto;Rotterdam,Bruges,Antwerp,The Hague,Ghent;Coimbra,Utrecht,Braga,Eindhoven;Luxembourg City
+M;cities in Mexico, Cuba or Colombia;Mexico City,Havana,Cancun,Bogota;Acapulco,Medellin,Tijuana,Guadalajara;Cali,Monterrey,Cartagena,Santiago de Cuba;Lima
+H;cities in Russia;Moscow,Saint Petersburg,Sochi;Kazan,Vladivostok,Volgograd,Novosibirsk;Omsk,Yekaterinburg,Samara,Murmansk;Kyiv
+H;cities in Africa south of the Sahara;Cape Town,Nairobi,Johannesburg;Lagos,Dakar,Abidjan,Addis Ababa;Kampala,Harare,Lome,Luanda;Tunis
+M;cities in Scandinavia or Finland;Stockholm,Copenhagen,Oslo;Helsinki,Bergen,Gothenburg,Malmo;Tampere,Aarhus,Uppsala,Trondheim;Reykjavik
+M;cities in Greece or Cyprus;Athens,Thessaloniki,Nicosia;Limassol,Larnaca,Sparta,Patras;Heraklion,Paphos,Volos,Corinth;Izmir
+M;cities in Poland, Czechia or Hungary;Warsaw,Prague,Budapest;Krakow,Gdansk,Brno,Lodz;Debrecen,Wroclaw,Poznan,Ostrava;Bratislava
+M;US states that start with M or N;New York,New Jersey,Michigan;Nevada,Minnesota,Massachusetts,New Mexico;Montana,Nebraska,Maine,New Hampshire;Miami
+H;US states on the Atlantic coast;Florida,New York,New Jersey;Maine,Massachusetts,Virginia,Georgia;Delaware,Rhode Island,New Hampshire,Connecticut;Alabama
+H;countries on the Indian Ocean;India,Australia,Madagascar;Sri Lanka,Kenya,Indonesia,Somalia;Mozambique,Comoros,Oman,Myanmar;Ghana
+H;airports;Heathrow,JFK,Charles de Gaulle;Gatwick,Schiphol,LaGuardia,Orly;Malpensa,O'Hare,Changi,Narita;Boeing
+E;fruits;Apple,Banana,Orange,Strawberry;Mango,Pineapple,Peach,Kiwi,Cherry;Lychee,Papaya,Persimmon,Guava;Carrot
+E;tropical or exotic fruits;Mango,Pineapple,Coconut,Banana;Papaya,Passion fruit,Kiwi,Lychee;Dragon fruit,Durian,Guava,Rambutan;Apple
+M;berries and small red or dark fruits;Strawberry,Raspberry,Blueberry;Blackberry,Cherry,Cranberry,Redcurrant;Gooseberry,Mulberry,Elderberry,Blackcurrant;Beetroot
+E;yellow foods;Banana,Lemon,Corn;Pineapple,Egg yolk,Mustard,Cheese;Saffron rice,Polenta,Yellow pepper,Custard;Spinach
+E;green vegetables;Broccoli,Lettuce,Cucumber,Spinach;Zucchini,Peas,Green beans,Asparagus,Cabbage;Artichoke,Bok choy,Okra,Kale;Carrot
+M;herbs;Parsley,Mint,Basil;Thyme,Rosemary,Coriander,Oregano;Tarragon,Dill,Chervil,Sage,Marjoram;Paprika
+M;spices;Pepper,Cinnamon,Paprika;Cumin,Ginger,Turmeric,Saffron,Curry powder;Cardamom,Star anise,Sumac,Nutmeg;Basil
+E;nuts and seeds you can eat;Peanut,Almond,Walnut,Cashew;Pistachio,Hazelnut,Sunflower seed,Sesame;Pecan,Macadamia,Brazil nut,Chia seed;Raisin
+E;pizza toppings;Cheese,Tomato,Mushrooms,Pepperoni;Olives,Ham,Peppers,Onion,Pineapple;Anchovies,Capers,Artichoke,Arugula
+E;burger ingredients;Cheese,Tomato,Lettuce,Onion;Ketchup,Pickles,Bacon,Mayonnaise,Mustard;Fried egg,Avocado,Jalapeno,Coleslaw
+E;ice cream flavours;Vanilla,Chocolate,Strawberry;Pistachio,Caramel,Lemon,Mint,Coffee;Stracciatella,Rum and raisin,Bubblegum,Hazelnut
+E;things people eat for breakfast;Eggs,Bread,Cereal,Croissant;Pancakes,Yogurt,Jam,Cheese,Fruit;Porridge,Waffles,Granola,Baked beans
+E;drinks without alcohol;Water,Coffee,Tea,Orange juice;Lemonade,Milk,Hot chocolate,Cola,Smoothie;Kombucha,Tonic water,Coconut water,Horchata;Champagne
+E;brands of soft drinks;Coca-Cola,Pepsi,Fanta,Sprite;7 Up,Red Bull,Schweppes,Lipton Ice Tea;Dr Pepper,Mountain Dew,Orangina,Mirinda;Nescafe
+M;coffee drinks;Espresso,Cappuccino,Latte;Americano,Mocha,Macchiato,Iced coffee;Flat white,Ristretto,Affogato,Cortado;Matcha
+H;teas and infusions;Green tea,Black tea,Mint tea;Chamomile,Earl Grey,Iced tea,Matcha;Oolong,Rooibos,Darjeeling,Chai;Espresso
+M;cocktails;Mojito,Margarita,Pina Colada;Cosmopolitan,Gin and Tonic,Bloody Mary,Sex on the Beach;Negroni,Old Fashioned,Daiquiri,Manhattan;Guinness
+M;alcoholic drinks;Beer,Wine,Vodka,Whisky;Rum,Gin,Tequila,Champagne,Cider;Sake,Arak,Cognac,Absinthe;Kombucha
+H;grape varieties;Chardonnay,Merlot,Cabernet Sauvignon;Sauvignon Blanc,Pinot Noir,Syrah,Malbec;Riesling,Tempranillo,Grenache,Sangiovese;Champagne
+M;beer brands;Heineken,Corona,Guinness;Budweiser,Carlsberg,Stella Artois,Almaza;Peroni,Asahi,Leffe,Hoegaarden;Smirnoff
+E;fast food chains;McDonald's,KFC,Burger King,Subway;Pizza Hut,Domino's,Starbucks,Taco Bell;Five Guys,Popeyes,Wendy's,Dunkin';Nestle
+E;chocolate bars and brands;KitKat,Mars,Snickers,Twix;Milka,Kinder,Lindt,Bounty,Toblerone;Cadbury,Ferrero Rocher,Galaxy,Maltesers;Haribo
+E;Italian foods;Pizza,Spaghetti,Lasagne,Tiramisu;Risotto,Gnocchi,Mozzarella,Pesto,Gelato;Carpaccio,Arancini,Panna cotta,Focaccia;Paella
+E;Japanese foods;Sushi,Ramen,Rice;Tempura,Sashimi,Teriyaki chicken,Miso soup;Udon,Gyoza,Mochi,Okonomiyaki;Kimchi
+M;Mexican foods;Tacos,Burrito,Nachos;Guacamole,Quesadilla,Fajitas,Enchiladas;Tamales,Churros,Mole,Chilaquiles;Paella
+M;French foods;Croissant,Baguette,Crepe,Snails;Quiche,Ratatouille,Onion soup,Macaron,Foie gras;Cassoulet,Coq au vin,Bouillabaisse,Tartiflette;Tiramisu
+E;Lebanese or Middle Eastern foods;Hummus,Falafel,Tabbouleh,Shawarma;Fattoush,Kibbeh,Manakish,Labneh,Baba ghanoush;Mujaddara,Kafta,Warak enab,Shish tawook;Paella
+M;Indian foods;Curry,Naan,Butter chicken;Tikka masala,Samosa,Biryani,Tandoori chicken;Dal,Dosa,Paneer,Vindaloo;Pad thai
+H;Asian dishes that are not Japanese;Fried rice,Spring rolls,Noodles;Dim sum,Pad thai,Kimchi,Peking duck;Pho,Bibimbap,Laksa,Satay;Sushi
+M;Spanish or Portuguese foods;Paella,Tapas,Tortilla;Gazpacho,Chorizo,Churros,Sangria;Pastel de nata,Bacalhau,Jamon iberico,Patatas bravas;Tacos
+E;desserts;Ice cream,Chocolate cake,Tiramisu,Cheesecake;Crepe,Brownie,Apple pie,Donut,Creme brulee;Pavlova,Baklava,Panna cotta,Profiteroles
+M;cakes and pastries;Croissant,Cheesecake,Cupcake,Donut;Eclair,Muffin,Apple pie,Brownie;Strudel,Madeleine,Black Forest cake,Baklava
+M;kinds of bread;Baguette,Pita,Toast;Ciabatta,Naan,Focaccia,Bagel;Sourdough,Brioche,Rye bread,Tortilla
+E;sauces and condiments;Ketchup,Mayonnaise,Mustard;Soy sauce,BBQ sauce,Pesto,Hot sauce,Vinegar;Tartar sauce,Bechamel,Chimichurri,Worcestershire sauce
+M;pasta sauces and dishes;Bolognese,Carbonara,Pesto;Alfredo,Arrabbiata,Four cheese,Lasagne;Amatriciana,Puttanesca,Cacio e pepe,Vongole;Teriyaki
+E;ways to cook an egg or potato;Fried egg,French fries,Boiled egg;Mashed potatoes,Omelette,Baked potato,Scrambled eggs;Gratin,Eggs Benedict,Hash browns,Potato wedges
+M;ways of cooking food;Boiling,Frying,Grilling;Baking,Roasting,Steaming,Microwaving;Poaching,Braising,Smoking,Blanching;Freezing
+M;fish people eat;Salmon,Tuna,Sardine;Cod,Sea bass,Trout,Anchovy;Halibut,Mackerel,Monkfish,Red mullet;Shrimp
+M;seafood that is not fish;Shrimp,Crab,Lobster;Octopus,Squid,Mussels,Oysters;Scallops,Clams,Sea urchin,Langoustine;Salmon
+E;meats;Beef,Chicken,Lamb,Pork;Turkey,Duck,Veal,Ham;Venison,Quail,Goose,Rabbit;Tofu
+E;dairy products;Milk,Cheese,Yogurt,Butter;Cream,Ice cream,Labneh,Condensed milk;Kefir,Ghee,Whey,Buttermilk;Eggs
+M;beans, peas, lentils and grains;Rice,Lentils,Chickpeas;Wheat,Oats,Peas,Kidney beans,Corn;Quinoa,Barley,Bulgur,Buckwheat;Potato
+E;things in a salad;Lettuce,Tomato,Cucumber;Onion,Olive oil,Olives,Carrot,Lemon;Croutons,Radish,Avocado,Feta
+E;sweets and snacks at the cinema or a party;Popcorn,Chips,Chocolate;Nachos,Gummy bears,Cookies,Ice cream;Marshmallows,Pretzels,Lollipop,Cotton candy
+H;soups;Tomato soup,Onion soup,Lentil soup;Chicken soup,Pumpkin soup,Minestrone,Ramen;Gazpacho,Borscht,Tom yum,Vichyssoise,Clam chowder
+H;French cheeses;Camembert,Brie,Roquefort;Comte,Reblochon,Boursin,Goat cheese;Munster,Cantal,Morbier,Saint-Nectaire;Gouda
+M;foods that contain a lot of sugar;Candy,Soda,Honey,Chocolate;Jam,Ice cream,Cookies,Donut;Maple syrup,Nougat,Meringue,Dates
+M;kitchen tools;Knife,Spoon,Frying pan;Whisk,Grater,Cutting board,Spatula;Colander,Rolling pin,Ladle,Peeler
+E;kitchen appliances;Fridge,Oven,Microwave;Toaster,Kettle,Blender,Dishwasher,Coffee machine;Air fryer,Waffle maker,Extractor hood,Food processor;Vacuum cleaner
+H;supermarket chains;Carrefour,Lidl,Walmart;Aldi,Tesco,Spinneys,Auchan;Sainsbury's,Kroger,Whole Foods,Mercadona;Primark
+H;sushi bar items;Maki,Nigiri,Sashimi;Wasabi,Soy sauce,Ginger,California roll;Temaki,Edamame,Uramaki,Tobiko;Falafel
+E;farm animals;Cow,Chicken,Sheep,Horse;Goat,Pig,Duck,Donkey;Turkey,Goose,Alpaca,Guinea fowl;Tiger
+E;animals of the African savanna;Lion,Elephant,Giraffe,Zebra;Hippopotamus,Rhinoceros,Cheetah,Leopard;Warthog,Hyena,Wildebeest,Meerkat;Tiger
+E;pets;Dog,Cat,Goldfish;Hamster,Rabbit,Parrot,Turtle;Ferret,Iguana,Chinchilla,Gecko
+M;big and small wild cats;Lion,Tiger,Leopard,Cheetah;Panther,Jaguar,Puma,Lynx;Ocelot,Serval,Caracal,Snow leopard;Hyena
+E;birds;Eagle,Parrot,Pigeon,Owl;Penguin,Flamingo,Swan,Crow,Peacock;Kingfisher,Hoopoe,Toucan,Nightingale;Bat
+M;birds of prey;Eagle,Falcon,Owl;Vulture,Hawk,Buzzard,Kite;Osprey,Condor,Harrier,Kestrel;Pelican
+H;birds that cannot fly or are extinct;Penguin,Ostrich,Dodo;Emu,Kiwi,Rhea,Cassowary;Great auk,Moa,Kakapo;Flamingo
+E;insects;Ant,Bee,Fly,Mosquito;Butterfly,Beetle,Cockroach,Grasshopper,Ladybird;Dragonfly,Earwig,Termite,Praying mantis;Spider
+E;reptiles;Snake,Crocodile,Turtle,Lizard;Iguana,Chameleon,Alligator,Cobra,Python;Gecko,Komodo dragon,Gharial,Skink;Frog
+H;snakes;Cobra,Python,Viper;Anaconda,Rattlesnake,Boa constrictor,Black mamba;Coral snake,King cobra,Taipan,Copperhead;Komodo dragon
+M;sharks and rays;Great white shark,Hammerhead shark,Tiger shark;Whale shark,Bull shark,Manta ray,Stingray;Nurse shark,Basking shark,Mako shark,Thresher shark;Orca
+E;animals that live in the sea;Shark,Dolphin,Whale,Octopus;Jellyfish,Crab,Sea turtle,Starfish,Seahorse;Sea cucumber,Manta ray,Narwhal,Cuttlefish;Camel
+M;animals that live in the Arctic or Antarctic;Polar bear,Penguin,Seal;Walrus,Arctic fox,Reindeer,Orca;Narwhal,Snowy owl,Musk ox,Beluga;Panda
+M;Australian animals;Kangaroo,Koala,Crocodile;Platypus,Emu,Wombat,Dingo;Tasmanian devil,Echidna,Kookaburra,Wallaby;Kiwi
+M;rodents;Mouse,Rat,Squirrel;Hamster,Beaver,Guinea pig,Porcupine;Capybara,Chinchilla,Gerbil,Marmot;Rabbit
+M;monkeys and apes;Gorilla,Chimpanzee,Orangutan;Baboon,Macaque,Gibbon,Spider monkey;Mandrill,Bonobo,Marmoset,Tamarin;Koala
+H;bears, real or fictional;Polar bear,Panda,Winnie the Pooh;Grizzly bear,Black bear,Paddington,Baloo;Sloth bear,Spectacled bear,Kodiak bear,Yogi Bear;Koala
+E;fast animals;Cheetah,Horse,Falcon;Greyhound,Ostrich,Lion,Antelope;Sailfish,Hare,Pronghorn,Kangaroo;Sloth
+E;animals with horns or antlers;Goat,Bull,Deer,Rhinoceros;Sheep,Reindeer,Buffalo,Antelope;Ibex,Moose,Oryx,Kudu;Horse
+E;animals that lay eggs;Chicken,Duck,Snake,Turtle;Crocodile,Frog,Ostrich,Penguin,Spider;Platypus,Echidna,Octopus,Salmon;Bat
+M;nocturnal animals;Owl,Bat,Hedgehog;Raccoon,Fox,Badger,Moth;Aardvark,Skunk,Kiwi,Tarsier;Chicken
+E;animals with stripes or spots;Zebra,Tiger,Leopard,Giraffe;Cheetah,Bee,Dalmatian,Ladybird;Okapi,Skunk,Jaguar,Clownfish;Polar bear
+M;baby animal names;Puppy,Kitten,Chick;Lamb,Calf,Foal,Cub;Duckling,Piglet,Joey,Cygnet;Mare
+H;names for groups of animals;Herd,Pack,Flock;Swarm,School,Pride,Colony;Murder,Gaggle,Pod,Parliament
+E;animal sounds in English;Woof,Meow,Moo;Quack,Roar,Oink,Baa;Neigh,Hiss,Ribbit,Cluck
+M;cat breeds;Persian,Siamese,Sphynx;Bengal,Maine Coon,British Shorthair,Ragdoll;Abyssinian,Russian Blue,Scottish Fold,Burmese;Beagle
+H;horse breeds and types of horse;Arabian,Pony,Mustang;Thoroughbred,Shetland,Clydesdale,Appaloosa;Lipizzaner,Andalusian,Shire,Friesian;Holstein cow
+M;dinosaurs;Tyrannosaurus Rex,Triceratops,Velociraptor;Stegosaurus,Brachiosaurus,Diplodocus,Spinosaurus;Ankylosaurus,Allosaurus,Iguanodon,Parasaurolophus;Mammoth
+M;prehistoric or extinct animals that are not dinosaurs;Mammoth,Dodo,Sabre-toothed tiger;Megalodon,Pterodactyl,Tasmanian tiger,Great auk;Quagga,Moa,Trilobite,Mastodon;Triceratops
+H;endangered animals;Panda,Tiger,Rhinoceros;Orangutan,Gorilla,Sea turtle,Blue whale;Pangolin,Vaquita,Kakapo,Axolotl;Pigeon
+E;flowers;Rose,Tulip,Sunflower,Daisy;Lily,Orchid,Lavender,Jasmine,Violet;Hydrangea,Peony,Chrysanthemum,Magnolia;Fern
+E;trees;Palm,Pine,Oak,Olive;Apple,Cedar,Willow,Maple;Birch,Eucalyptus,Sequoia,Baobab
+M;trees that bear edible fruit or nuts;Apple tree,Orange tree,Olive tree,Lemon tree;Cherry tree,Fig tree,Walnut tree,Banana plant;Pomegranate tree,Loquat tree,Mulberry tree,Quince tree;Oak
+M;types of weather;Rain,Snow,Sunshine,Wind;Storm,Fog,Thunder,Cloud;Hail,Sleet,Drizzle,Frost
+M;natural disasters;Earthquake,Tsunami,Volcanic eruption;Tornado,Hurricane,Flood,Avalanche;Drought,Landslide,Wildfire,Blizzard;Traffic jam
+E;things in the sky or in space;Sun,Moon,Stars;Clouds,Planets,Comet,Satellite;Black hole,Asteroid,Nebula,Aurora
+H;moons in the Solar System;The Moon,Titan,Europa;Io,Ganymede,Callisto,Phobos;Enceladus,Triton,Miranda,Charon,Deimos;Pluto
+H;constellations;Orion,Ursa Major,Leo;Ursa Minor,Cassiopeia,Scorpius,Gemini;Andromeda,Cygnus,Lyra,Pegasus;Sirius
+M;space missions and spacecraft;Apollo 11,Sputnik,Space Shuttle;Voyager,Hubble,Soyuz,International Space Station;Cassini,Rosetta,Curiosity,Mir;Titanic
+M;people who went to space;Neil Armstrong,Yuri Gagarin,Buzz Aldrin;Valentina Tereshkova,Tim Peake,Chris Hadfield,Thomas Pesquet;Alan Shepard,Sally Ride,Michael Collins,John Glenn;Elon Musk
+H;metals;Gold,Silver,Iron;Copper,Aluminium,Lead,Zinc;Titanium,Nickel,Cobalt,Platinum,Tungsten;Carbon
+H;gases;Oxygen,Hydrogen,Helium;Nitrogen,Carbon dioxide,Methane,Neon;Argon,Ozone,Propane,Krypton;Mercury
+M;gemstones;Diamond,Ruby,Emerald;Sapphire,Pearl,Amethyst,Turquoise;Opal,Topaz,Garnet,Aquamarine;Gold
+H;rocks and minerals;Marble,Granite,Coal;Quartz,Limestone,Slate,Salt;Basalt,Obsidian,Gypsum,Sandstone;Concrete
+E;organs of the human body;Heart,Brain,Lungs,Stomach;Liver,Kidneys,Skin,Intestines;Pancreas,Spleen,Bladder,Gallbladder;Femur
+E;parts of the face and head;Eyes,Nose,Mouth,Ears;Chin,Cheeks,Forehead,Hair,Lips;Temples,Eyelids,Nostrils,Jaw;Elbow
+M;muscles;Biceps,Triceps,Abs;Quadriceps,Calf muscle,Glutes,Deltoid;Trapezius,Hamstring,Latissimus dorsi,Diaphragm;Femur
+M;diseases and illnesses;Flu,Cancer,Covid-19;Diabetes,Malaria,Measles,Asthma;Tuberculosis,Cholera,Hepatitis,Scurvy
+H;vitamins and minerals the body needs;Vitamin C,Vitamin D,Iron;Calcium,Magnesium,Vitamin A,Vitamin B12;Zinc,Potassium,Iodine,Vitamin K;Caffeine
+M;medical specialists;Dentist,Surgeon,Cardiologist;Dermatologist,Psychiatrist,Pediatrician,Gynecologist;Neurologist,Radiologist,Oncologist,Urologist;Astrologer
+M;famous scientists;Albert Einstein,Isaac Newton,Marie Curie;Galileo,Charles Darwin,Stephen Hawking,Nikola Tesla;Niels Bohr,Louis Pasteur,Max Planck,Ada Lovelace;Pablo Picasso
+H;famous mathematicians;Pythagoras,Archimedes,Isaac Newton;Euclid,Pascal,Descartes,Fibonacci;Gauss,Euler,Fermat,Al-Khwarizmi;Mozart
+H;units of measurement;Metre,Kilogram,Litre;Mile,Inch,Watt,Volt;Joule,Newton,Pascal,Ampere;Thermometer
+E;geometric shapes;Circle,Square,Triangle,Rectangle;Oval,Pentagon,Hexagon,Diamond;Trapezoid,Parallelogram,Octagon,Heptagon;Kilogram
+M;fields of science;Biology,Chemistry,Physics;Astronomy,Geology,Medicine,Botany;Zoology,Meteorology,Genetics,Ecology;Astrology
+H;phobias;Claustrophobia,Arachnophobia,Agoraphobia;Acrophobia,Hydrophobia,Xenophobia,Glossophobia;Coulrophobia,Ophidiophobia,Nyctophobia,Trypophobia;Philosophy
+M;inventions of the 19th or 20th century;Telephone,Television,Aeroplane;Light bulb,Computer,Internet,Radio;Penicillin,Dynamite,Zipper,Photography;Wheel
+H;inventors;Thomas Edison,Alexander Graham Bell,Nikola Tesla;Wright brothers,Alfred Nobel,Johannes Gutenberg,James Watt;Guglielmo Marconi,Tim Berners-Lee,Karl Benz,Samuel Morse;William Shakespeare
+M;sources of energy;Solar,Wind,Oil;Nuclear,Gas,Coal,Hydroelectric;Geothermal,Biomass,Tidal,Wood
+E;football players (men, past or present);Lionel Messi,Cristiano Ronaldo,Neymar,Kylian Mbappe;Zinedine Zidane,Ronaldinho,Pele,Diego Maradona,David Beckham;Andrea Pirlo,Thierry Henry,Xavi,Paolo Maldini;Roger Federer
+M;Premier League clubs, past or present;Manchester United,Liverpool,Chelsea,Arsenal;Tottenham,Everton,Newcastle,West Ham,Aston Villa;Fulham,Norwich,Bournemouth,Blackburn;Celtic
+M;Spanish football clubs;Real Madrid,Barcelona,Atletico Madrid;Sevilla,Valencia,Villarreal,Real Betis;Getafe,Osasuna,Celta Vigo,Real Sociedad;Benfica
+M;Italian football clubs;Juventus,AC Milan,Inter Milan;Napoli,Roma,Lazio,Fiorentina;Atalanta,Udinese,Sampdoria,Cagliari;Monaco
+M;German football clubs;Bayern Munich,Borussia Dortmund,Bayer Leverkusen;RB Leipzig,Schalke 04,Werder Bremen,Wolfsburg;Eintracht Frankfurt,Mainz,Freiburg,Union Berlin;Ajax
+M;French football clubs;Paris Saint-Germain,Marseille,Lyon;Monaco,Lille,Nice,Bordeaux;Saint-Etienne,Lens,Rennes,Montpellier;Anderlecht
+H;football clubs outside Europe;Al Nassr,Al Hilal,Boca Juniors;Inter Miami,River Plate,Santos,Flamengo;LA Galaxy,Al Ahly,Palmeiras,Urawa Red Diamonds;Galatasaray
+H;football stadiums;Camp Nou,Santiago Bernabeu,Old Trafford;Wembley,Anfield,San Siro,Maracana;Allianz Arena,Stamford Bridge,Parc des Princes,Signal Iduna Park;Madison Square Garden
+H;football managers;Pep Guardiola,Jose Mourinho,Carlo Ancelotti;Jurgen Klopp,Alex Ferguson,Zinedine Zidane,Arsene Wenger;Diego Simeone,Didier Deschamps,Antonio Conte,Marcelo Bielsa;Phil Jackson
+M;football goalkeepers;Manuel Neuer,Gianluigi Buffon,Iker Casillas;Thibaut Courtois,Alisson,Emiliano Martinez,Keylor Navas;Petr Cech,Oliver Kahn,Peter Schmeichel,Edwin van der Sar;Sergio Ramos
+H;countries that reached a men's World Cup final (up to 2022);Brazil,Germany,Argentina,France;Italy,Spain,England,Netherlands;Uruguay,Croatia,Sweden,Hungary;Portugal
+H;football legends of Brazil or Argentina;Pele,Neymar,Lionel Messi;Ronaldo,Romario,Diego Maradona,Gabriel Batistuta;Sergio Aguero,Hernan Crespo,Zico,Bebeto;Luis Suarez
+M;women footballers;Alex Morgan,Megan Rapinoe,Alexia Putellas;Marta,Aitana Bonmati,Sam Kerr,Ada Hegerberg;Lucy Bronze,Wendie Renard,Mia Hamm,Vivianne Miedema;Serena Williams
+E;football words and rules;Goal,Penalty,Corner,Red card;Offside,Free kick,Yellow card,Throw-in;Hat-trick,Nutmeg,VAR,Injury time;Slam dunk
+E;sports played with a ball;Football,Basketball,Tennis;Volleyball,Handball,Rugby,Golf,Baseball;Water polo,Cricket,Squash,Lacrosse;Badminton
+E;water sports;Swimming,Surfing,Diving;Sailing,Rowing,Water polo,Kayaking;Windsurfing,Wakeboarding,Synchronised swimming,Kitesurfing;Curling
+E;winter sports;Skiing,Ice skating,Snowboarding;Ice hockey,Bobsleigh,Figure skating,Ski jumping;Curling,Biathlon,Luge,Skeleton;Surfing
+M;martial arts and combat sports;Karate,Judo,Boxing;Taekwondo,Kung fu,Wrestling,Muay Thai;Aikido,Jiu-jitsu,Krav Maga,Capoeira;Yoga
+H;athletics events;100 metres,Marathon,Long jump;High jump,Javelin,Relay,Pole vault;Shot put,Discus,Triple jump,Steeplechase;Rowing
+M;extreme sports;Skydiving,Bungee jumping,Surfing;Rock climbing,Paragliding,Skateboarding,BMX;Base jumping,Wingsuit flying,Parkour,White-water rafting;Chess
+M;tennis players;Roger Federer,Rafael Nadal,Novak Djokovic,Serena Williams;Andy Murray,Carlos Alcaraz,Jannik Sinner,Maria Sharapova,Venus Williams;Pete Sampras,Andre Agassi,Steffi Graf,Bjorn Borg;Tiger Woods
+H;women tennis players;Serena Williams,Venus Williams,Maria Sharapova;Naomi Osaka,Iga Swiatek,Coco Gauff,Aryna Sabalenka;Steffi Graf,Martina Navratilova,Justine Henin,Ons Jabeur;Simone Biles
+E;basketball players;LeBron James,Michael Jordan,Stephen Curry,Kobe Bryant;Shaquille O'Neal,Kevin Durant,Magic Johnson,Luka Doncic;Larry Bird,Tim Duncan,Hakeem Olajuwon,Allen Iverson;Tom Brady
+H;NBA MVP award winners (up to 2025);Michael Jordan,LeBron James,Stephen Curry;Kobe Bryant,Giannis Antetokounmpo,Nikola Jokic,James Harden;Steve Nash,Joel Embiid,Dirk Nowitzki,Derrick Rose;Luka Doncic
+M;Formula 1 drivers;Lewis Hamilton,Max Verstappen,Michael Schumacher;Charles Leclerc,Sebastian Vettel,Fernando Alonso,Ayrton Senna;Lando Norris,Niki Lauda,Alain Prost,Mika Hakkinen;Valentino Rossi
+H;Formula 1 teams, past or present;Ferrari,Mercedes,Red Bull;McLaren,Williams,Renault,Aston Martin;Haas,Lotus,Sauber,Minardi;Volkswagen
+H;Formula 1 circuits;Monaco,Silverstone,Monza;Spa-Francorchamps,Suzuka,Yas Marina,Interlagos;Imola,Zandvoort,Hungaroring,Baku;Le Mans
+M;NFL teams;New England Patriots,Dallas Cowboys,Kansas City Chiefs;San Francisco 49ers,Green Bay Packers,Philadelphia Eagles,Miami Dolphins;Seattle Seahawks,Buffalo Bills,Detroit Lions,Cleveland Browns;Chicago Bulls
+H;MLB baseball teams;New York Yankees,Boston Red Sox,Los Angeles Dodgers;Chicago Cubs,New York Mets,San Francisco Giants,Houston Astros;Atlanta Braves,Toronto Blue Jays,Seattle Mariners,Texas Rangers;Miami Heat
+H;NHL ice hockey teams;Toronto Maple Leafs,Montreal Canadiens,New York Rangers;Boston Bruins,Chicago Blackhawks,Edmonton Oilers,Detroit Red Wings;Nashville Predators,Calgary Flames,Anaheim Ducks,Vancouver Canucks;Toronto Raptors
+M;famous boxers or MMA fighters;Muhammad Ali,Mike Tyson,Conor McGregor;Floyd Mayweather,Tyson Fury,Khabib Nurmagomedov,Anthony Joshua;George Foreman,Joe Frazier,Manny Pacquiao,Jon Jones;Usain Bolt
+M;Olympic legends;Usain Bolt,Michael Phelps,Simone Biles;Nadia Comaneci,Carl Lewis,Mo Farah,Katie Ledecky;Jesse Owens,Mark Spitz,Teddy Riner,Allyson Felix;Michael Schumacher
+H;golf players;Tiger Woods,Rory McIlroy,Phil Mickelson;Jack Nicklaus,Jon Rahm,Scottie Scheffler,Sergio Garcia;Arnold Palmer,Ernie Els,Dustin Johnson,Greg Norman;Lewis Hamilton
+M;sports equipment;Ball,Racket,Helmet;Gloves,Net,Bat,Skis;Shin pads,Shuttlecock,Puck,Javelin
+E;things in a gym;Dumbbells,Treadmill,Mirror;Bench,Exercise bike,Mat,Kettlebell;Rowing machine,Pull-up bar,Medicine ball,Cross trainer
+M;sports brands;Nike,Adidas,Puma;Reebok,Under Armour,New Balance,Lacoste;Umbro,Asics,Kappa,Fila;Zara
+M;exercises;Push-ups,Sit-ups,Squats;Pull-ups,Lunges,Plank,Jumping jacks;Burpees,Deadlift,Bench press,Mountain climbers
+H;yoga, dance or gym classes;Yoga,Zumba,Pilates;Spinning,CrossFit,Aerobics,Body pump;Tai chi,Barre,Aqua gym,Hot yoga
+H;gymnastics, swimming and diving terms;Backstroke,Butterfly,Somersault;Breaststroke,Freestyle,Balance beam,Vault;Pommel horse,Uneven bars,Rings,Medley
+H;positions in football;Goalkeeper,Striker,Defender;Midfielder,Winger,Left back,Centre back;Sweeper,Defensive midfielder,False nine,Wing back;Point guard
+H;countries that play rugby at the men's World Cup;New Zealand,France,South Africa,England;Ireland,Australia,Wales,Scotland,Argentina;Fiji,Georgia,Tonga,Samoa;China
+H;cricket nations with Test status;India,Pakistan,Australia,England;South Africa,New Zealand,Sri Lanka,Bangladesh;Zimbabwe,Afghanistan,Ireland,West Indies;Netherlands
+M;racing sports and famous races;Formula 1,Marathon,Tour de France;Horse racing,Monaco Grand Prix,24 Hours of Le Mans,MotoGP;Paris-Roubaix,Dakar Rally,Indianapolis 500,Giro d'Italia;Wimbledon
+M;dogs from films, TV, cartoons or history;Scooby-Doo,Snoopy,Pluto;Lassie,Goofy,Beethoven,Snowy;Laika,Hachiko,Toto,Courage;Garfield
+E;famous cats from films, TV, cartoons or games;Garfield,Tom,Sylvester;Hello Kitty,Puss in Boots,Felix the Cat,Simba;Salem,Cheshire Cat,Crookshanks,Duchess;Snoopy
+E;animals in a zoo;Lion,Elephant,Monkey,Giraffe;Tiger,Zebra,Bear,Flamingo;Meerkat,Tapir,Red panda,Lemur;Unicorn
+E;animals in a forest;Bear,Deer,Fox,Squirrel;Wolf,Owl,Rabbit,Wild boar;Badger,Marten,Woodpecker,Hedgehog;Camel
+M;animals of the desert;Camel,Snake,Scorpion;Lizard,Fennec fox,Vulture,Oryx;Jerboa,Meerkat,Horned viper,Roadrunner;Polar bear
+M;animals of South America;Llama,Piranha,Jaguar;Anaconda,Toucan,Sloth,Alpaca;Capybara,Tapir,Condor,Giant anteater;Koala
+M;animals with a shell or hard armour;Turtle,Snail,Crab;Lobster,Tortoise,Armadillo,Oyster;Pangolin,Nautilus,Scallop,Hermit crab;Slug
+M;venomous or poisonous animals;Snake,Scorpion,Spider,Jellyfish;Bee,Wasp,Pufferfish,Poison dart frog;Stonefish,Platypus,Cone snail,Lionfish;Giraffe
+H;invertebrates that are not insects;Spider,Octopus,Snail,Crab;Scorpion,Jellyfish,Worm,Starfish;Centipede,Tick,Leech,Sea urchin;Ant
+H;freshwater fish;Trout,Goldfish,Piranha;Carp,Catfish,Pike,Perch;Tilapia,Guppy,Tench,Roach;Tuna
+M;parts of a plant or tree;Leaf,Root,Flower;Stem,Branch,Trunk,Bark,Seed;Pollen,Petal,Stamen,Sap
+M;colours;Red,Blue,Green,Yellow;Orange,Purple,Pink,Brown;Turquoise,Indigo,Beige,Magenta
+H;shades of red, pink or purple;Pink,Burgundy,Violet;Crimson,Lavender,Magenta,Maroon;Scarlet,Fuchsia,Mauve,Coral;Teal
+H;shades of blue or green;Navy blue,Turquoise,Sky blue;Royal blue,Olive,Mint green,Emerald;Teal,Cyan,Cobalt,Khaki;Crimson
+H;clouds, winds and storms with a name;Cumulus,Hurricane,Tornado;Cirrus,Sirocco,Typhoon,Stratus;Mistral,Cumulonimbus,Monsoon,Khamsin
+H;parts of an atom, cell or molecule;Proton,Electron,Nucleus;Neutron,DNA,Membrane,Cytoplasm;Mitochondria,Ribosome,Quark,Chromosome;Microscope
+M;things that use batteries;Phone,Remote control,Torch,Laptop;Watch,Toy car,Wireless mouse,Camera;Smoke detector,Hearing aid,Electric toothbrush,Game controller;Candle
+E;Disney princesses and heroines;Cinderella,Snow White,Ariel,Elsa;Belle,Jasmine,Rapunzel,Mulan,Moana;Tiana,Pocahontas,Merida,Raya;Fiona
+E;cartoon characters;Mickey Mouse,SpongeBob,Tom and Jerry,Bugs Bunny;Donald Duck,Homer Simpson,Popeye,Scooby-Doo;Daffy Duck,Tweety,Woody Woodpecker,Speedy Gonzales;Super Mario
+E;animated TV series;The Simpsons,SpongeBob SquarePants,Tom and Jerry;Family Guy,South Park,Pokemon,Scooby-Doo;Rick and Morty,Futurama,Avatar: The Last Airbender,Adventure Time;Friends
+M;characters from The Simpsons;Homer,Bart,Marge,Lisa;Maggie,Mr. Burns,Ned Flanders,Moe;Milhouse,Krusty,Apu,Smithers;Peter Griffin
+M;characters from Toy Story;Woody,Buzz Lightyear,Andy;Jessie,Rex,Mr. Potato Head,Slinky;Hamm,Bullseye,Bo Peep,Lotso,Forky;Nemo
+M;characters from The Lion King;Simba,Mufasa,Scar;Timon,Pumbaa,Nala,Rafiki;Zazu,Sarabi,Shenzi,Banzai;Baloo
+M;Disney villains;Scar,Maleficent,Ursula;Jafar,Cruella de Vil,Captain Hook,Evil Queen;Gaston,Hades,Dr. Facilier,Yzma;Voldemort
+M;Star Wars characters;Darth Vader,Luke Skywalker,Yoda;Han Solo,Princess Leia,Chewbacca,R2-D2,Obi-Wan Kenobi;Boba Fett,Kylo Ren,Padme,Jabba the Hutt;Spock
+M;Lord of the Rings characters;Frodo,Gandalf,Gollum;Aragorn,Legolas,Sam,Gimli;Saruman,Arwen,Boromir,Galadriel;Dumbledore
+M;Game of Thrones characters;Jon Snow,Daenerys Targaryen,Tyrion Lannister;Arya Stark,Cersei Lannister,Sansa Stark,Joffrey;Hodor,Brienne of Tarth,Khal Drogo,Bran Stark;Frodo
+M;characters and people in Friends;Ross,Rachel,Monica,Chandler;Joey,Phoebe,Gunther,Janice;Mike,Emily,Richard,Estelle;Barney Stinson
+M;Breaking Bad or Better Call Saul characters;Walter White,Jesse Pinkman,Saul Goodman;Skyler White,Hank Schrader,Gus Fring,Mike Ehrmantraut;Tuco,Walter Jr.,Marie,Kim Wexler;Tony Soprano
+M;Stranger Things characters;Eleven,Mike,Dustin;Will,Lucas,Hopper,Steve;Max,Nancy,Joyce,Vecna;Harry Potter
+M;Money Heist (La Casa de Papel) characters;The Professor,Tokyo,Berlin;Nairobi,Rio,Denver,Helsinki;Moscow,Lisbon,Palermo,Stockholm;Paris
+E;TV series;Friends,Game of Thrones,Breaking Bad,Stranger Things;The Office,Squid Game,Prison Break,Money Heist,The Walking Dead;Lost,The Sopranos,The Wire,Chernobyl;Titanic
+M;sitcoms;Friends,The Office,How I Met Your Mother;The Big Bang Theory,Modern Family,Brooklyn Nine-Nine,Two and a Half Men;Seinfeld,Frasier,Parks and Recreation,Scrubs;Breaking Bad
+M;series on Netflix;Stranger Things,Squid Game,Money Heist;Wednesday,The Crown,Bridgerton,Black Mirror;Narcos,Ozark,The Queen's Gambit,Lupin;Game of Thrones
+H;crime, police or spy series;Prison Break,Sherlock,CSI;Narcos,Dexter,NCIS,Peaky Blinders;Columbo,Homeland,True Detective,Mindhunter;Friends
+H;medical or legal TV series;Grey's Anatomy,House,Suits;ER,Scrubs,The Good Doctor,Better Call Saul;The Good Wife,Chicago Med,Ally McBeal,Boston Legal;Prison Break
+E;Marvel films;Iron Man,Black Panther,Avengers: Endgame,Spider-Man: No Way Home;Thor,Captain Marvel,Doctor Strange,Guardians of the Galaxy,Ant-Man;Eternals,Shang-Chi,Black Widow,Thor: Ragnarok;Aquaman
+M;DC heroes and villains;Batman,Superman,Joker;Wonder Woman,Flash,Aquaman,Harley Quinn;Lex Luthor,Penguin,Cyborg,Green Lantern;Thanos
+M;Marvel villains;Thanos,Loki,Venom;Green Goblin,Doctor Octopus,Ultron,Magneto;Hela,Red Skull,Kingpin,Killmonger;Joker
+M;Batman characters;Batman,Robin,Joker;Alfred,Catwoman,Penguin,Harley Quinn;Bane,Commissioner Gordon,Riddler,Two-Face;Lex Luthor
+E;Harry Potter spells, objects and places;Hogwarts,Wand,Sorting Hat;Expelliarmus,Quidditch,Invisibility cloak,Diagon Alley;Horcrux,Azkaban,Marauder's Map,Hogsmeade;One Ring
+H;Harry Potter actors;Daniel Radcliffe,Emma Watson,Rupert Grint;Tom Felton,Alan Rickman,Helena Bonham Carter,Ralph Fiennes;Maggie Smith,Robbie Coltrane,Gary Oldman,Emma Thompson;Orlando Bloom
+E;famous actors (men);Leonardo DiCaprio,Brad Pitt,Tom Cruise,Will Smith;Johnny Depp,Robert De Niro,Tom Hanks,Morgan Freeman,Dwayne Johnson;Al Pacino,Christian Bale,Joaquin Phoenix,Denzel Washington;Taylor Swift
+E;famous actresses;Angelina Jolie,Scarlett Johansson,Jennifer Lawrence;Margot Robbie,Julia Roberts,Emma Stone,Jennifer Aniston;Meryl Streep,Cate Blanchett,Natalie Portman,Viola Davis;Adele Adkins
+M;films with Leonardo DiCaprio;Titanic,Inception,The Wolf of Wall Street;The Revenant,Romeo + Juliet,Shutter Island,Django Unchained;Catch Me If You Can,The Departed,Blood Diamond,The Aviator;Fight Club
+M;films with Tom Cruise;Mission: Impossible,Top Gun,Edge of Tomorrow;Top Gun: Maverick,Jerry Maguire,Rain Man,War of the Worlds;Minority Report,Vanilla Sky,Collateral,The Last Samurai;Gladiator
+H;films with Tom Hanks;Forrest Gump,Cast Away,Toy Story;Saving Private Ryan,The Terminal,The Da Vinci Code,The Green Mile;Big,Apollo 13,Philadelphia,Sully;Titanic
+H;films with Brad Pitt;Fight Club,Troy,Mr. & Mrs. Smith;World War Z,Ocean's Eleven,Se7en,Inglourious Basterds;Moneyball,Snatch,Fury,Babel;The Matrix
+M;films with Will Smith;Men in Black,Bad Boys,I Am Legend;The Pursuit of Happyness,Hitch,Aladdin,Hancock;I Robot,Ali,Focus,King Richard;Rush Hour
+M;films by Christopher Nolan;Inception,Interstellar,The Dark Knight;Oppenheimer,Dunkirk,Tenet,Batman Begins;Memento,The Prestige,Insomnia,Following;Avatar
+M;films by Steven Spielberg;Jurassic Park,Jaws,E.T.;Schindler's List,Indiana Jones,Saving Private Ryan,Catch Me If You Can;The Terminal,Munich,Lincoln,Ready Player One;Star Wars
+H;films by Quentin Tarantino;Pulp Fiction,Kill Bill: Volume 1,Django Unchained;Inglourious Basterds,Reservoir Dogs,The Hateful Eight,Once Upon a Time in Hollywood;Jackie Brown,Death Proof,Kill Bill: Volume 2;Goodfellas
+H;films by Martin Scorsese;The Wolf of Wall Street,Goodfellas,Taxi Driver;The Departed,Casino,Shutter Island,Gangs of New York;Raging Bull,The Irishman,Hugo,The Aviator;The Godfather
+H;films by Alfred Hitchcock;Psycho,The Birds,Vertigo;Rear Window,North by Northwest,Dial M for Murder,Rebecca;Rope,Notorious,Marnie,Frenzy;The Shining
+M;film directors;Steven Spielberg,Quentin Tarantino,Christopher Nolan,Martin Scorsese;James Cameron,Alfred Hitchcock,Tim Burton,Ridley Scott;Stanley Kubrick,Wes Anderson,Greta Gerwig,Francis Ford Coppola;Brad Pitt
+H;Best Picture Oscar winners;Titanic,Gladiator,Oppenheimer;Parasite,Forrest Gump,The Godfather,Green Book;Moonlight,Argo,Nomadland,Chicago,Spotlight;Avatar
+E;horror films;It,Scream,The Conjuring,Saw;The Shining,The Exorcist,Annabelle,Halloween;Hereditary,The Ring,Get Out,Psycho;Shrek
+E;romantic films;Titanic,The Notebook,Pretty Woman;La La Land,Notting Hill,Dirty Dancing,Love Actually;Casablanca,Before Sunrise,Ghost,Pride & Prejudice;Saw
+M;science fiction films;Star Wars,The Matrix,Avatar,Interstellar;E.T.,Back to the Future,Alien,Dune,The Terminator;Blade Runner,District 9,Arrival,Gattaca;The Godfather
+E;film series with many parts;Harry Potter,Star Wars,Fast & Furious;The Lord of the Rings,Pirates of the Caribbean,James Bond,Mission: Impossible,Shrek;Rocky,Saw,Die Hard,The Hunger Games
+M;war or historical films;Saving Private Ryan,Gladiator,300;Troy,Dunkirk,1917,Schindler's List;Braveheart,Full Metal Jacket,Platoon,The Pianist;Star Wars
+E;Christmas films;Home Alone,The Grinch,Elf;The Polar Express,Love Actually,A Christmas Carol,The Nightmare Before Christmas;Klaus,It's a Wonderful Life,Gremlins,Miracle on 34th Street;Finding Nemo
+M;musicals on stage or screen;Mamma Mia!,The Lion King,Grease;Les Miserables,Cats,Chicago,The Phantom of the Opera;Hamilton,West Side Story,Wicked,Evita;Macbeth
+E;animated films that are not by Disney or Pixar;Shrek,Ice Age,Madagascar,Despicable Me;Kung Fu Panda,How to Train Your Dragon,Minions,Rio;Coraline,Spirited Away,Chicken Run,Megamind;Frozen
+H;Studio Ghibli films;Spirited Away,My Neighbor Totoro,Howl's Moving Castle;Princess Mononoke,Ponyo,Kiki's Delivery Service,Castle in the Sky;Grave of the Fireflies,Porco Rosso,The Wind Rises,Arrietty;Your Name
+E;anime and manga series;Naruto,Dragon Ball,One Piece,Pokemon;Attack on Titan,Death Note,Demon Slayer,Captain Tsubasa;Fullmetal Alchemist,Bleach,Hunter x Hunter,Jujutsu Kaisen;SpongeBob
+E;Pokemon;Pikachu,Charizard,Bulbasaur,Squirtle;Charmander,Eevee,Mewtwo,Snorlax,Jigglypuff;Gengar,Lapras,Psyduck,Magikarp;Agumon
+E;video games;Minecraft,FIFA,Fortnite,Super Mario;Call of Duty,GTA,The Sims,Tetris,Pac-Man;Skyrim,The Witcher,Half-Life,Elden Ring;Monopoly Deal
+E;video game characters;Mario,Sonic,Pikachu;Luigi,Lara Croft,Pac-Man,Princess Peach;Kratos,Master Chief,Link,Crash Bandicoot;Homer Simpson
+M;Super Mario characters;Mario,Luigi,Princess Peach;Bowser,Yoshi,Toad,Wario;Donkey Kong,Princess Daisy,Waluigi,Rosalina,Koopa Troopa;Sonic
+H;game consoles;PlayStation,Xbox,Nintendo Switch;Wii,Game Boy,Nintendo DS,PSP;Sega Mega Drive,Atari 2600,Nintendo 64,GameCube;Windows
+E;toys;Doll,Lego,Teddy bear,Ball;Toy car,Puzzle,Yo-yo,Kite;Spinning top,Marbles,Rubik's Cube,Play-Doh
+M;card games;Poker,Uno,Solitaire;Blackjack,Rummy,War,Snap;Bridge,Tarneeb,Canasta,Baccarat;Chess
+H;chess pieces and terms;King,Queen,Pawn,Knight;Rook,Bishop,Checkmate,Check;Castling,Stalemate,En passant,Gambit;Joker
+E;singers (women);Beyonce,Rihanna,Taylor Swift,Adele;Lady Gaga,Shakira,Ariana Grande,Billie Eilish,Katy Perry;Celine Dion,Amy Winehouse,Whitney Houston,Aretha Franklin;Freddie Mercury
+E;singers (men);Michael Jackson,Justin Bieber,Ed Sheeran,Bruno Mars;Elvis Presley,Elton John,The Weeknd,Harry Styles;David Bowie,Stevie Wonder,Bob Dylan,Frank Sinatra;Celine Dion
+M;rappers;Eminem,Drake,Snoop Dogg;Jay-Z,Kendrick Lamar,Tupac,50 Cent,Travis Scott;Nas,Ice Cube,Notorious B.I.G.,Nicki Minaj;Ed Sheeran
+E;bands;The Beatles,Queen,Coldplay;U2,ABBA,The Rolling Stones,Linkin Park,Maroon 5;Pink Floyd,Radiohead,Led Zeppelin,The Doors;Michael Jackson
+M;rock or metal bands;Metallica,AC/DC,Nirvana;Guns N' Roses,Queen,Linkin Park,Green Day;Iron Maiden,Black Sabbath,Pearl Jam,System of a Down;ABBA
+M;boy bands and girl groups;One Direction,BTS,Spice Girls;Backstreet Boys,Blackpink,Destiny's Child,Westlife;Take That,NSYNC,The Supremes,Fifth Harmony;Coldplay
+H;K-pop groups;BTS,Blackpink,Twice;Exo,Stray Kids,Seventeen,Red Velvet;Aespa,Itzy,NewJeans,BigBang,TXT;Backstreet Boys
+M;songs by Michael Jackson;Thriller,Billie Jean,Beat It;Bad,Smooth Criminal,Black or White,Heal the World;Earth Song,Man in the Mirror,Rock with You,They Don't Care About Us;Purple Rain
+M;songs by Queen;Bohemian Rhapsody,We Will Rock You,We Are the Champions;Don't Stop Me Now,I Want to Break Free,Radio Ga Ga,Another One Bites the Dust;Somebody to Love,Killer Queen,Under Pressure,Innuendo;Imagine
+M;songs by the Beatles;Hey Jude,Yesterday,Let It Be;Here Comes the Sun,Yellow Submarine,Help!,All You Need Is Love;Eleanor Rigby,Come Together,Blackbird,Penny Lane;Imagine
+M;songs by ABBA;Dancing Queen,Mamma Mia,Money Money Money;Waterloo,Gimme! Gimme! Gimme!,The Winner Takes It All,Take a Chance on Me;Fernando,Chiquitita,Super Trouper,SOS;Stayin' Alive
+M;songs by Beyonce or Rihanna;Umbrella,Halo,Crazy in Love;Diamonds,Single Ladies,We Found Love,Irreplaceable;Formation,Work,Don't Stop the Music,Run the World (Girls);Firework
+M;songs by Coldplay or Ed Sheeran;Viva la Vida,Perfect,Shape of You;Yellow,Fix You,Thinking Out Loud,Paradise;The Scientist,Photograph,Clocks,Castle on the Hill;Someone Like You
+H;songs by Adele or Amy Winehouse;Hello,Someone Like You,Rolling in the Deep;Rehab,Back to Black,Skyfall,Set Fire to the Rain;Valerie,Easy on Me,You Know I'm No Good,When We Were Young;Halo
+M;songs by Taylor Swift;Shake It Off,Love Story,Blank Space;Anti-Hero,You Belong with Me,Cruel Summer,Bad Blood;Cardigan,Fortnight,Willow,All Too Well;Roar
+E;music styles;Rock,Pop,Jazz,Rap;Classical,Reggae,Techno,Metal,Blues;Bossa nova,Ska,Grunge,Bluegrass;Origami
+E;musical instruments;Guitar,Piano,Drums,Violin;Flute,Saxophone,Trumpet,Harp;Oud,Accordion,Harmonica,Ukulele;Microphone
+M;classical composers;Mozart,Beethoven,Bach;Chopin,Vivaldi,Tchaikovsky,Verdi;Debussy,Wagner,Handel,Liszt;Picasso
+H;operas and ballets;Swan Lake,The Nutcracker,Carmen;The Magic Flute,La Traviata,Aida,Sleeping Beauty;Tosca,Rigoletto,Giselle,The Barber of Seville;Mona Lisa
+E;dances;Salsa,Tango,Ballet,Hip hop;Waltz,Dabke,Belly dance,Flamenco,Zumba;Foxtrot,Bachata,Charleston,Polka;Karate
+M;famous DJs and electronic acts;David Guetta,Calvin Harris,Avicii;Tiesto,Daft Punk,Martin Garrix,Marshmello;Skrillex,Armin van Buuren,The Chainsmokers,Swedish House Mafia;Eminem
+M;famous painters;Leonardo da Vinci,Pablo Picasso,Vincent van Gogh;Claude Monet,Michelangelo,Salvador Dali,Frida Kahlo;Rembrandt,Gustav Klimt,Edvard Munch,Henri Matisse;Mozart
+H;famous paintings;Mona Lisa,The Starry Night,The Scream;The Last Supper,Guernica,The Kiss,Girl with a Pearl Earring;The Night Watch,The Birth of Venus,Las Meninas,The Persistence of Memory;David
+H;art movements;Impressionism,Cubism,Surrealism;Pop art,Renaissance,Baroque,Expressionism;Dadaism,Fauvism,Romanticism,Pointillism;Capitalism
+H;famous museums;Louvre,British Museum,Musee d'Orsay;Metropolitan Museum of Art,Prado,Guggenheim,Tate Modern;Uffizi,Hermitage,Rijksmuseum,Smithsonian;La Scala
+M;famous writers;William Shakespeare,J.K. Rowling,Victor Hugo;Agatha Christie,Charles Dickens,Stephen King,Leo Tolstoy;Gabriel Garcia Marquez,Jane Austen,Franz Kafka,Albert Camus;Vincent van Gogh
+M;famous novels;Harry Potter,The Da Vinci Code,Les Miserables;Pride and Prejudice,The Great Gatsby,1984,The Alchemist;Crime and Punishment,Moby-Dick,To Kill a Mockingbird,Wuthering Heights;Mona Lisa
+H;novels by Agatha Christie;Murder on the Orient Express,And Then There Were None,Death on the Nile;The Murder of Roger Ackroyd,The ABC Murders,Evil Under the Sun,The Body in the Library;Curtain,Five Little Pigs,The Mysterious Affair at Styles,Hallowe'en Party;The Hound of the Baskervilles
+M;books or stories by Stephen King;It,The Shining,Carrie;Misery,Pet Sematary,The Green Mile,The Stand;Cujo,Christine,Doctor Sleep,Under the Dome;Dracula
+H;works by Charles Dickens or Jane Austen;Oliver Twist,A Christmas Carol,Pride and Prejudice;Great Expectations,David Copperfield,Emma,Sense and Sensibility;Bleak House,Hard Times,Persuasion,Mansfield Park;Jane Eyre
+H;works by Victor Hugo, Jules Verne or Alexandre Dumas;Les Miserables,The Three Musketeers,Around the World in 80 Days;The Hunchback of Notre-Dame,The Count of Monte Cristo,Twenty Thousand Leagues Under the Seas,Journey to the Centre of the Earth;Michel Strogoff,The Mysterious Island,Queen Margot,From the Earth to the Moon;Madame Bovary
+E;fairy tales;Cinderella,Snow White,Little Red Riding Hood;Sleeping Beauty,The Three Little Pigs,Hansel and Gretel,Beauty and the Beast,Pinocchio;Rumpelstiltskin,The Ugly Duckling,Puss in Boots,Bluebeard;Harry Potter
+E;comic book heroes for all ages;Tintin,Asterix,Superman,Spider-Man;Lucky Luke,Batman,The Smurfs,Garfield;Iznogoud,Spirou,Mafalda,Corto Maltese;Sherlock Holmes
+H;famous detectives and spies of fiction;Sherlock Holmes,James Bond,Hercule Poirot;Miss Marple,Scooby-Doo,Inspector Gadget,Columbo;Jason Bourne,Nancy Drew,Philip Marlowe,Jules Maigret;Frankenstein
+E;monsters and creatures of legend;Vampire,Dragon,Werewolf,Zombie;Unicorn,Mermaid,Ghost,Witch,Cyclops;Minotaur,Yeti,Kraken,Chimera;Komodo dragon
+H;creatures and heroes of Greek mythology;Hercules,Medusa,Cyclops;Achilles,Minotaur,Pegasus,Odysseus;Perseus,Cerberus,Theseus,Hydra;Thor
+H;Roman gods and goddesses;Jupiter,Mars,Venus;Neptune,Mercury,Cupid,Bacchus;Minerva,Vulcan,Juno,Ceres;Zeus
+H;gods of ancient Egypt;Ra,Anubis,Osiris;Isis,Horus,Seth,Bastet;Thoth,Hathor,Sobek,Ptah;Cleopatra
+H;Norse gods and mythology;Thor,Odin,Loki;Freya,Valhalla,Ragnarok,Hel;Baldur,Yggdrasil,Heimdall,Fenrir;Hermes
+E;social networks and messaging apps;Facebook,Instagram,TikTok,WhatsApp;Snapchat,X (Twitter),YouTube,LinkedIn,Telegram;Discord,Pinterest,Reddit,Signal;Netflix
+E;streaming services;Netflix,Spotify,YouTube;Disney+,Amazon Prime Video,Apple Music,Shahid;Hulu,Deezer,HBO Max,Twitch;Uber
+E;tech companies;Apple,Google,Microsoft,Samsung;Amazon,Meta,Huawei,Sony,Intel;Oracle,Nvidia,IBM,Cisco;Nestle
+E;phone brands, past or present;Apple,Samsung,Huawei,Nokia;Xiaomi,BlackBerry,Sony,Motorola;OnePlus,Oppo,HTC,Siemens;Rolex
+M;computer parts and accessories;Mouse,Keyboard,Screen;Hard drive,Graphics card,Processor,Printer;Motherboard,Webcam,Power supply,RAM;Stapler
+M;websites and online services;Google,YouTube,Amazon,Facebook;Wikipedia,eBay,Netflix,Airbnb;Reddit,Etsy,AliExpress,TripAdvisor
+H;file extensions;PDF,JPG,MP3;DOCX,PNG,ZIP,MP4;CSV,GIF,XLSX,EXE,SVG;USB
+M;apps already on or popular for a phone;Camera,Calculator,Clock,WhatsApp;Calendar,Maps,Notes,Weather;Compass,Voice recorder,Wallet,Shazam
+E;clothes;T-shirt,Trousers,Dress,Shoes;Skirt,Jacket,Socks,Sweater,Shirt;Cardigan,Waistcoat,Dungarees,Poncho;Umbrella
+E;shoes;Trainers,Boots,Sandals,High heels;Flip-flops,Slippers,Football boots,Ballet flats;Moccasins,Clogs,Espadrilles,Loafers;Gloves
+M;hats and things worn on the head;Cap,Helmet,Crown;Beanie,Beret,Turban,Scarf;Fedora,Sombrero,Tarboosh,Top hat;Belt
+E;clothing brands and shops;Zara,H&M,Nike;Levi's,Lacoste,Gap,Tommy Hilfiger,Bershka;Uniqlo,Primark,Massimo Dutti,Diesel;Sephora
+M;luxury brands;Gucci,Chanel,Louis Vuitton;Dior,Prada,Hermes,Versace,Rolex;Balenciaga,Fendi,Bulgari,Givenchy;H&M
+H;watch and jewellery brands;Rolex,Swatch,Cartier;Omega,Casio,Tiffany & Co.,Swarovski;Patek Philippe,Tissot,Bulgari,Audemars Piguet;Zara
+M;cosmetics and perfume brands;Chanel,Dior,L'Oreal;MAC,Maybelline,Sephora,Nivea;Lancome,Estee Lauder,Clinique,Fenty Beauty;Heinz
+E;make-up and beauty products;Lipstick,Mascara,Nail polish;Foundation,Eyeliner,Blush,Perfume;Concealer,Bronzer,Highlighter,Primer
+E;jewellery and accessories;Ring,Necklace,Earrings,Bracelet;Watch,Sunglasses,Belt,Scarf;Brooch,Cufflinks,Tiara,Anklet
+M;fabrics and materials for clothes;Cotton,Wool,Silk,Leather;Denim,Polyester,Linen,Velvet;Cashmere,Satin,Lycra,Tweed;Cement
+E;means of transport;Car,Bus,Train,Plane;Bicycle,Boat,Motorbike,Taxi,Metro;Tram,Helicopter,Cable car,Hot-air balloon;Fridge
+M;boats and ships;Sailing boat,Yacht,Submarine;Kayak,Ferry,Cruise ship,Canoe;Catamaran,Gondola,Aircraft carrier,Trawler;Segway
+M;parts of a car;Wheel,Engine,Steering wheel,Door;Windscreen,Brakes,Headlights,Boot,Seat belt;Clutch,Radiator,Exhaust,Gearbox;Propeller
+H;Italian or British car brands;Ferrari,Lamborghini,Mini;Fiat,Maserati,Rolls-Royce,Jaguar,Aston Martin;Alfa Romeo,Lotus,Bentley,McLaren;Porsche
+H;German, French or Swedish car brands;BMW,Mercedes,Audi,Renault;Volkswagen,Peugeot,Citroen,Porsche,Volvo;Opel,Bugatti,Saab,Koenigsegg;Skoda
+M;Japanese, Korean or American car brands;Toyota,Honda,Ford;Nissan,Kia,Hyundai,Tesla,Chevrolet;Mazda,Suzuki,Cadillac,Subaru;Seat
+M;motorbike brands;Harley-Davidson,Yamaha,Honda;Ducati,Kawasaki,Suzuki,BMW;Vespa,Triumph,KTM,Aprilia;Ferrari
+E;jobs;Doctor,Teacher,Police officer,Lawyer;Engineer,Nurse,Firefighter,Chef,Pilot;Plumber,Architect,Notary,Beekeeper
+E;people who work with their hands;Carpenter,Plumber,Electrician;Mechanic,Hairdresser,Painter,Baker;Blacksmith,Tailor,Glazier,Bricklayer
+E;school subjects;Maths,English,History,Science;Geography,Physical education,Art,Music;Philosophy,Economics,Civics,Latin
+E;things in a school bag;Pen,Pencil,Notebook,Book;Ruler,Eraser,Calculator,Lunch box;Compass,Sharpener,Protractor,Highlighter
+E;things in a bathroom;Toothbrush,Shower,Toilet,Soap;Towel,Mirror,Shampoo,Sink,Toilet paper;Bath mat,Loofah,Razor,Laundry basket;Dishwasher
+E;things in a bedroom;Bed,Pillow,Wardrobe;Lamp,Blanket,Alarm clock,Curtains;Bedside table,Duvet,Coat hanger,Rug
+E;things in a living room;Sofa,Television,Table;Carpet,Lamp,Cushion,Remote control;Fireplace,Bookcase,Vase,Coffee table;Shower
+E;things you take to the beach;Towel,Sunscreen,Swimsuit,Sunglasses;Umbrella,Water,Hat,Ball;Snorkel,Cooler,Bucket and spade,Inflatable ring
+E;things you pack for a trip;Clothes,Passport,Toothbrush,Phone charger;Shoes,Underwear,Money,Camera;Travel adapter,Neck pillow,Medicine,Guidebook
+E;things you find in an office;Computer,Desk,Chair,Printer;Paper,Stapler,Telephone,Pen;Whiteboard,Shredder,Paper clips,Water cooler
+E;things in a hospital;Doctor,Bed,Nurse,Medicine;Syringe,Ambulance,Wheelchair,X-ray machine;Stethoscope,Scalpel,Drip,Crutches
+M;tools;Hammer,Screwdriver,Saw;Drill,Pliers,Spanner,Tape measure;Chisel,Spirit level,Sandpaper,Allen key;Fork
+E;things in a garden;Flowers,Grass,Trees;Swing,Hose,Barbecue,Bench;Wheelbarrow,Greenhouse,Rake,Compost
+E;things at a birthday party;Cake,Candles,Balloons,Presents;Music,Guests,Drinks,Party hats;Pinata,Confetti,Clown,Invitations
+E;things at a wedding;Bride,Groom,Rings,Cake;White dress,Flowers,Guests,Music,Photographer;Veil,Confetti,Bridesmaids,Best man's speech
+E;things linked to Christmas;Tree,Santa Claus,Presents;Reindeer,Star,Snow,Stockings;Mistletoe,Nativity scene,Gingerbread,Advent calendar;Pumpkin lantern
+E;things linked to Halloween;Pumpkin,Witch,Candy,Costumes;Ghost,Bats,Skeleton,Spider web;Cauldron,Black cat,Haunted house,Broomstick;Easter bunny
+M;holidays and celebrations;Christmas,New Year,Easter,Halloween;Valentine's Day,Eid al-Fitr,Mother's Day,Ramadan;Diwali,Hanukkah,Thanksgiving,Chinese New Year
+E;things that are cold;Ice,Snow,Ice cream,Fridge;Freezer,North Pole,Winter,Iceberg;Antarctica,Liquid nitrogen,Hail,Igloo;Volcano
+E;things that are hot;Sun,Fire,Oven,Coffee;Lava,Desert,Iron,Soup;Sauna,Hair dryer,Radiator,Chilli pepper;Igloo
+E;things that are round;Ball,Wheel,Coin,Pizza;Plate,Orange,Clock,Ring;Marble,Button,Globe,Manhole cover
+E;things that fly;Plane,Bird,Butterfly;Helicopter,Bee,Kite,Drone;Hot-air balloon,Bat,Frisbee,Boomerang
+E;things that make noise;Car horn,Baby,Alarm,Dog;Drums,Thunder,Phone,Fireworks;Vacuum cleaner,Jackhammer,Siren,Snoring
+E;things made of glass;Window,Bottle,Mirror;Drinking glass,Glasses lenses,Vase,Light bulb;Aquarium,Marble,Test tube,Magnifying glass
+E;things made of wood;Table,Chair,Door;Pencil,Guitar,Floor,Match;Chopsticks,Baseball bat,Barrel,Toothpick
+M;things with wheels;Car,Bicycle,Bus,Skateboard;Suitcase,Truck,Wheelchair,Train;Shopping trolley,Pram,Unicycle,Roller skates;Sled
+M;things with keys;Piano,Keyboard,Door;Car,Accordion,Safe,Padlock;Typewriter,Map,Diary,Synthesiser
+M;things you can open;Door,Window,Bottle,Book;Box,Umbrella,Bank account,Present;Tin can,Parachute,Curtains,Padlock
+E;things you do every morning;Wake up,Brush teeth,Shower,Get dressed;Eat breakfast,Drink coffee,Check phone,Comb hair;Make the bed,Shave,Stretch,Feed the pet
+E;hobbies;Reading,Football,Cooking,Drawing;Photography,Gardening,Dancing,Video games;Knitting,Fishing,Pottery,Stamp collecting
+E;family members;Mother,Father,Brother,Sister;Uncle,Aunt,Cousin,Grandmother;Nephew,Mother-in-law,Stepfather,Great-grandfather;Neighbour
+E;emotions;Happiness,Sadness,Anger,Fear;Love,Surprise,Jealousy,Disgust;Nostalgia,Shame,Boredom,Pride
+M;negative character traits;Impatient,Lazy,Selfish;Liar,Rude,Greedy,Mean;Arrogant,Stingy,Coward,Hypocrite;Generous
+M;superstitions, signs of good or bad luck;Black cat,Friday the 13th,Broken mirror;Four-leaf clover,Walking under a ladder,Horseshoe,Knocking on wood;Spilling salt,Crossing fingers,Opening an umbrella indoors,Lucky coin
+M;languages;English,Arabic,French,Spanish;Chinese,German,Italian,Russian,Portuguese;Swahili,Urdu,Armenian,Finnish;Belgian
+H;languages of Asia or Africa;Arabic,Chinese,Japanese;Hindi,Korean,Turkish,Persian;Swahili,Amharic,Tamil,Zulu,Bengali;Basque
+M;ways to say hello or thank you in other languages;Bonjour,Hola,Gracias;Merci,Ciao,Danke,Shukran;Arigato,Marhaba,Guten Tag,Obrigado;Sayonara
+M;religions, faiths and philosophies;Christianity,Islam,Judaism;Buddhism,Hinduism,Atheism,Sikhism;Taoism,Shinto,Jainism,Baha'i
+H;books of the Bible;Genesis,Exodus,Matthew;Psalms,Luke,Job,Revelation;Leviticus,Ecclesiastes,Romans,Deuteronomy;Hamlet
+M;prophets and figures in the Bible or Quran;Moses,Jesus,Abraham,Noah;Adam,Mary,David,Joseph;Jonah,Solomon,Job,Isaac;Socrates
+M;historical leaders;Napoleon,Julius Caesar,Cleopatra;Winston Churchill,Alexander the Great,Queen Victoria,Nelson Mandela;Genghis Khan,Charlemagne,Saladin,Catherine the Great;Isaac Newton
+M;ancient civilisations and empires;Roman Empire,Ancient Egypt,Ancient Greece,Ottoman Empire;Persian Empire,Mongol Empire,Aztec Empire,British Empire;Phoenicia,Babylon,Inca Empire,Byzantine Empire;Wakanda
+H;Roman emperors;Augustus,Nero,Caligula;Hadrian,Marcus Aurelius,Trajan,Constantine;Tiberius,Claudius,Vespasian,Diocletian;Julius Caesar
+H;kings and queens of England or the United Kingdom;Elizabeth II,Charles III,Henry VIII;Victoria,Elizabeth I,George VI,Richard the Lionheart;William the Conqueror,Anne,Edward VIII,George III;Diana
+H;British prime ministers;Winston Churchill,Margaret Thatcher,Boris Johnson;Tony Blair,David Cameron,Theresa May,Rishi Sunak;Gordon Brown,Liz Truss,John Major,Neville Chamberlain;Nigel Farage
+H;French presidents or kings;Emmanuel Macron,Louis XIV,Charles de Gaulle;Nicolas Sarkozy,Jacques Chirac,Louis XVI,Francois Hollande;Georges Pompidou,Francois Mitterrand,Francis I,Henry IV;Robespierre
+H;wars and conflicts in history;World War I,World War II,Vietnam War;Cold War,American Civil War,Korean War,Gulf War;Crimean War,Hundred Years' War,Falklands War,Boer War;Olympic Games
+H;famous battles;Waterloo,Stalingrad,D-Day;Trafalgar,Pearl Harbor,Verdun,Thermopylae;Hastings,Austerlitz,Marathon,Gettysburg;Titanic
+H;explorers;Christopher Columbus,Marco Polo,Vasco da Gama;Ferdinand Magellan,James Cook,Jacques Cousteau,Amerigo Vespucci;Ibn Battuta,Roald Amundsen,David Livingstone,Hernan Cortes;Napoleon
+H;philosophers;Socrates,Plato,Aristotle;Karl Marx,Friedrich Nietzsche,Descartes,Voltaire;Immanuel Kant,Jean-Paul Sartre,Confucius,Averroes;Mozart
+M;people who won the Nobel Peace Prize;Nelson Mandela,Barack Obama,Mother Teresa;Martin Luther King Jr.,Malala Yousafzai,Dalai Lama,Yasser Arafat;Desmond Tutu,Kofi Annan,Lech Walesa,Mikhail Gorbachev;Mahatma Gandhi
+M;world leaders of the 2000s to 2020s;Barack Obama,Vladimir Putin,Donald Trump;Angela Merkel,Emmanuel Macron,Joe Biden,Recep Tayyip Erdogan;Justin Trudeau,Narendra Modi,Jacinda Ardern,Silvio Berlusconi;John F. Kennedy
+M;famous business people;Elon Musk,Bill Gates,Steve Jobs,Jeff Bezos;Mark Zuckerberg,Warren Buffett,Bernard Arnault,Richard Branson;Larry Page,Ingvar Kamprad,Henry Ford,Jack Ma
+H;famous fashion designers;Coco Chanel,Giorgio Armani,Gianni Versace;Christian Dior,Karl Lagerfeld,Ralph Lauren,Elie Saab;Yves Saint Laurent,Alexander McQueen,Zuhair Murad,Vivienne Westwood;Gordon Ramsay
+M;famous Arab singers;Fairuz,Umm Kulthum,Nancy Ajram,Amr Diab;Elissa,Haifa Wehbe,Ragheb Alama,Wael Kfoury,Kadim Al Sahir;Abdel Halim Hafez,Sabah,Wadih El Safi,Warda;Enrique Iglesias
+H;famous duos;Romeo and Juliet,Tom and Jerry,Batman and Robin;Laurel and Hardy,Bonnie and Clyde,Adam and Eve,Mario and Luigi;Sherlock and Watson,Thelma and Louise,Simon and Garfunkel,Starsky and Hutch
+M;board game or casino words;Dice,Cards,Checkmate;Roulette,Jackpot,Poker face,Pawn;Croupier,Blackjack,All in,Slot machine
+H;names of famous ships, trains or planes;Titanic,Orient Express,Concorde;Black Pearl,Air Force One,Mayflower,Santa Maria;Bismarck,Enola Gay,Costa Concordia,Trans-Siberian;Eiffel Tower
+M;buildings in a town;School,Hospital,Church,Bank;Mosque,Library,Police station,Post office,Museum;Courthouse,Fire station,Theatre,Town hall
+M;shops;Bakery,Supermarket,Pharmacy;Butcher,Bookshop,Florist,Jeweller;Hardware store,Optician,Pet shop,Fishmonger
+M;rooms and parts of a house;Kitchen,Bathroom,Bedroom,Living room;Garage,Balcony,Dining room,Roof;Attic,Basement,Laundry room,Hallway
+M;reasons to be late;Traffic,Overslept,Missed the bus;Car broke down,Bad weather,Lost keys,Sick child;Flat tyre,Wrong address,Doctor's appointment,Strike
+M;things people are afraid of;Spiders,Snakes,Heights,The dark;Death,Dentist,Flying,Clowns;Public speaking,Thunder,Needles,Closed spaces
+M;things you should not do in class or at work;Sleep,Shout,Use your phone;Cheat,Eat,Arrive late,Swear;Smoke,Gossip,Run,Watch films
+M;things you can lose;Keys,Phone,Wallet,Money;Game,Weight,Hair,Patience;Memory,Voice,Job,Balance
+M;things you can break;Glass,Leg,Phone,Heart;Window,Promise,Record,Plate;Silence,Law,Bad habit,Code
+M;things that come in pairs;Shoes,Socks,Gloves,Earrings;Eyes,Scissors,Glasses,Chopsticks;Skis,Dice,Twins,Cymbals;Tripod
+H;things that have teeth;Shark,Comb,Saw,Zip;Dog,Gear,Rake,Crocodile;Key,Vampire,Fork,Chainsaw
+H;words that go with "ball" at the end;Football,Basketball,Baseball;Volleyball,Handball,Snowball,Meatball;Eyeball,Pinball,Paintball,Fireball;Tennis
+H;words that go with "water" or "fire" at the start;Waterfall,Firefighter,Fireworks;Watermelon,Fireplace,Waterproof,Firewall;Watercolour,Firefly,Waterloo,Firearm
+M;palindromes and short words that read both ways;Mum,Dad,Kayak;Level,Wow,Noon,Radar;Rotor,Racecar,Civic,Madam;Banana
+H;English words with a silent letter;Knife,Hour,Island;Knee,Write,Lamb,Castle;Psychology,Gnome,Subtle,Salmon;Table
+M;boys' names that start with A;Adam,Alex,Anthony,Ali;Andrew,Ahmad,Arthur,Alan;Albert,Aaron,Axel,Alfred;Amanda
+M;girls' names that start with M;Maria,Mary,Maya,Michelle;Monica,Melissa,Mia,Margaret;Miriam,Molly,Mona,Matilda;Michael
+M;girls' names that start with S;Sara,Sophia,Sandra;Stephanie,Samantha,Susan,Salma;Sylvia,Sabrina,Scarlett,Selena;Samuel
+M;boys' names that start with J;John,Jack,James,Joseph;Jason,Jacob,Justin,Julian;Joel,Jeremy,Jonah,Jasper;Judith
+E;things in a restaurant;Menu,Waiter,Table,Food;Bill,Chef,Napkin,Glasses;Tablecloth,Toothpicks,High chair,Wine list
+E;things at an airport;Planes,Passport control,Suitcases,Pilot;Duty-free shop,Boarding pass,Security check,Gate;Control tower,Baggage carousel,Runway,Customs;Anchor
+E;things in a supermarket;Trolley,Cashier,Food,Fridges;Basket,Price tags,Shopping bags,Shelves;Barcode scanner,Butcher counter,Loyalty card,Security guard
+E;things at a circus;Clown,Acrobat,Tent,Lion;Juggler,Magician,Trapeze,Elephant;Tightrope,Ringmaster,Stilts,Unicycle;Goalkeeper
+</script>
+
+<script id="logic">
+// Every turn offers the same mix, so every player can score the same maximum: 3x1 + 4x2 + 2x5 = 21.
+const MIX = [{ points: 1, count: 3 }, { points: 2, count: 4 }, { points: 5, count: 2 }];
+const TRAP_POINTS = -5;
+const LEVELS = ["Easy", "Medium", "Hard"];
+
+const parseQuestions = text => text.trim().split("\n").map(line => {
+  const [level, topic, ...rest] = line.trim().split(";");
+  return {
+    level: LEVELS.find(l => l[0] === level),
+    text: `Name ${topic}`,
+    answers: MIX.flatMap(({ points }, i) => rest[i].split(",").map(name => ({ name, points }))),
+    trap: rest[MIX.length],
+  };
+});
+
+function shuffled(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// Nine random answers in the fixed mix, easiest first, then the trap in a trap round.
+// Copies, so taps from one turn never carry over when the question comes up again.
+function pickAnswers(q, withTrap) {
+  const nine = MIX.flatMap(({ points, count }) => shuffled(q.answers.filter(a => a.points === points)).slice(0, count)).map(a => ({ ...a }));
+  return withTrap ? [...nine, { name: q.trap, points: TRAP_POINTS, trap: true }] : nine;
+}
+
+// Chooses every question up front. Within a round all players get the same level, and either all or none get a trap.
+// "played" remembers questions from earlier games, so they only come back once a level runs out.
+function planGame(questions, playerCount, rounds, played) {
+  const plan = [];
+  for (let r = 0; r < rounds; r++) {
+    const level = LEVELS[r % LEVELS.length], withTrap = Math.random() < 0.5;
+    const fresh = () => questions.filter(q => q.level === level && !played.has(q) && (!withTrap || q.trap));
+    if (fresh().length < playerCount) questions.filter(q => q.level === level && !plan.some(t => t.question === q)).forEach(q => played.delete(q));
+    for (const question of shuffled(fresh()).slice(0, playerCount)) {
+      played.add(question);
+      plan.push({ question, level, withTrap });
+    }
+  }
+  return plan;
+}
+</script>
+
+<script>
+const SECONDS = 60;
+const played = new Set();
+const $ = id => document.getElementById(id);
+const QUESTIONS = parseQuestions($("questions").textContent);
+let players, rounds, turn, plan, shown, deadline, ticker, lastSecond, audio;
+let stage = "setup"; // setup, scores, question (clock not started) or playing
+
+// The game is saved on this device after every step, so a refresh continues where it was.
+const SAVE_KEY = "nine-guess";
+function save() {
+  const saved = {
+    stage, players, rounds, turn, shown, deadline,
+    plan: plan?.map(t => ({ ...t, question: t.question.text })),
+    played: [...played].map(q => q.text),
+  };
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved)); } catch { /* storage is blocked: play on without saving */ }
+}
+
+function restore() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { /* blocked or damaged: start fresh */ }
+  if (!saved) return;
+  const byText = new Map(QUESTIONS.map(q => [q.text, q]));
+  for (const text of saved.played) if (byText.has(text)) played.add(byText.get(text));
+  if (!saved.players) return;
+  $("count").value = saved.players.length;
+  $("rounds").value = saved.rounds;
+  document.querySelectorAll(".name").forEach((input, i) => { input.value = saved.players[i]?.name ?? ""; });
+  drawNames();
+  // A saved question that has since been edited out cannot be continued.
+  if (saved.stage === "setup" || !saved.plan.every(t => byText.has(t.question))) return;
+  ({ stage, players, rounds, turn, shown, deadline } = saved);
+  plan = saved.plan.map(t => ({ ...t, question: byText.get(t.question) }));
+  if (stage === "scores") return showScores();
+  drawQuestion();
+  if (stage === "playing") runTurn();
+}
+
+function show(id) {
+  for (const s of ["setup", "scores", "play"]) $(s).hidden = s !== id;
+  scrollTo(0, 0);
+}
+
+function startGame() {
+  turn = 0;
+  players.forEach(p => p.score = 0);
+  plan = planGame(QUESTIONS, players.length, rounds, played);
+  showScores();
+}
+
+const current = () => players[turn % players.length];
+const signed = n => n > 0 ? `+${n}` : `${n}`;
+const turnPoints = () => shown.reduce((sum, a) => sum + (a.hit ? a.points : 0), 0);
+
+// Browsers only allow sound after a tap, so this is called from taps.
+function enableSound() {
+  audio ??= new AudioContext();
+  audio.resume();
+}
+
+function beep(frequency, seconds, type = "sine", delay = 0) {
+  if (!audio) return;
+  const at = audio.currentTime + delay, tone = audio.createOscillator(), volume = audio.createGain();
+  tone.type = type;
+  tone.frequency.value = frequency;
+  volume.gain.setValueAtTime(0.25, at);
+  volume.gain.exponentialRampToValueAtTime(0.001, at + seconds);
+  tone.connect(volume).connect(audio.destination);
+  tone.start(at);
+  tone.stop(at + seconds);
+}
+const correctSound = () => { beep(660, 0.15); beep(990, 0.3, "sine", 0.12); };
+const wrongSound = () => { beep(160, 0.25, "sawtooth"); beep(110, 0.45, "sawtooth", 0.2); };
+const tickSound = () => beep(880, 0.08, "square");
+const timeUpSound = () => beep(330, 1, "square");
+
+// Bar length is relative to the biggest score; a score below zero gets a red bar.
+function drawBars() {
+  const biggest = Math.max(1, ...players.map(p => Math.abs(p.score)));
+  $("bars").replaceChildren(...players.map(p => {
+    const li = document.createElement("li"), label = document.createElement("div"), track = document.createElement("div"), fill = document.createElement("div");
+    label.className = "top";
+    for (const text of [p.name, p.score]) label.appendChild(document.createElement("span")).textContent = text;
+    track.className = "track";
+    fill.className = p.score < 0 ? "fill minus" : "fill";
+    fill.style.width = `${Math.abs(p.score) / biggest * 100}%`;
+    track.append(fill);
+    li.append(label, track);
+    return li;
+  }));
+}
+
+// Shown between turns, and at the end with the winner.
+function showScores() {
+  const over = turn === players.length * rounds;
+  const best = Math.max(...players.map(p => p.score));
+  const winners = players.filter(p => p.score === best).map(p => p.name);
+  $("round").textContent = !over ? `Round ${Math.floor(turn / players.length) + 1} of ${rounds}`
+    : winners.length > 1 ? `It's a tie: ${winners.join(" and ")}!` : `${winners[0]} wins!`;
+  $("kind").textContent = over ? "" : `${plan[turn].level} questions for everyone${plan[turn].withTrap ? ", with a -5 trap" : ""}`;
+  drawBars();
+  $("go").textContent = over ? "New game" : "Show the question";
+  $("go").onclick = over ? newGame : showQuestion;
+  $("quit").hidden = over;
+  show("scores");
+  $("round").focus();
+  stage = "scores";
+  save();
+}
+
+function newGame() {
+  stage = "setup";
+  show("setup");
+  save();
+}
+
+// The question alone: answers stay hidden and the clock waits for Start.
+function showQuestion() {
+  shown = pickAnswers(plan[turn].question, plan[turn].withTrap);
+  drawQuestion();
+  stage = "question";
+  save();
+}
+
+function drawQuestion() {
+  const { question, level } = plan[turn];
+  $("who").textContent = `${current().name} answers (${level})`;
+  $("question").textContent = question.text;
+  $("answers").replaceChildren(...shown.map(a => {
+    const b = document.createElement("button");
+    b.className = a.trap ? "trap" : "";
+    b.setAttribute("aria-pressed", !!a.hit);
+    for (const text of [a.trap ? `Trap: ${a.name}` : a.name, signed(a.points)]) b.appendChild(document.createElement("span")).textContent = text;
+    // Tapping again undoes a mistaken tap.
+    b.onclick = () => {
+      enableSound();
+      a.hit = !a.hit;
+      b.setAttribute("aria-pressed", a.hit);
+      drawStop();
+      save();
+      if (a.hit) a.trap ? wrongSound() : correctSound();
+    };
+    return b;
+  }));
+  drawStop();
+  drawClock(SECONDS);
+  $("answers").hidden = $("stop").hidden = true;
+  $("start").hidden = false;
+  show("play");
+  $("question").focus();
+}
+
+function startTurn() {
+  enableSound();
+  deadline = Date.now() + SECONDS * 1000;
+  stage = "playing";
+  runTurn();
+  save();
+}
+
+function runTurn() {
+  $("answers").hidden = $("stop").hidden = false;
+  $("start").hidden = true;
+  lastSecond = SECONDS;
+  ticker = setInterval(tick, 200);
+  tick();
+}
+
+function drawStop() {
+  $("stop").textContent = `End turn (${signed(turnPoints())})`;
+}
+
+function drawClock(seconds) {
+  const whole = Math.ceil(seconds);
+  $("clock").textContent = whole ? `${whole}s` : "Time's up!";
+  $("clock").classList.toggle("low", whole <= 10);
+  $("timeLeft").className = whole <= 10 ? "fill minus" : "fill";
+  $("timeLeft").style.width = `${seconds / SECONDS * 100}%`;
+}
+
+// At zero the list stays open so the reader can finish tapping what was already said.
+function tick() {
+  const seconds = Math.max(0, (deadline - Date.now()) / 1000), whole = Math.ceil(seconds);
+  drawClock(seconds);
+  if (whole !== lastSecond && whole <= 10) whole ? tickSound() : timeUpSound();
+  lastSecond = whole;
+  if (!whole) clearInterval(ticker);
+}
+
+function endTurn() {
+  clearInterval(ticker);
+  current().score += turnPoints();
+  turn++;
+  showScores();
+}
+
+// Disabled fields are skipped by the browser's "required" check.
+function drawNames() {
+  document.querySelectorAll(".name").forEach((input, i) => {
+    input.disabled = input.parentElement.hidden = i >= Number($("count").value);
+  });
+}
+$("count").onchange = drawNames;
+drawNames();
+
+$("setup").onsubmit = e => {
+  e.preventDefault();
+  players = [...document.querySelectorAll(".name:enabled")].map((input, i) => ({ name: input.value.trim() || `Player ${i + 1}`, score: 0 }));
+  rounds = Number($("rounds").value);
+  startGame();
+};
+$("start").onclick = startTurn;
+$("stop").onclick = endTurn;
+$("quit").onclick = () => { if (confirm("Quit this game? The scores will be lost.")) newGame(); };
+restore();
+</script>
+</body>
+</html>
