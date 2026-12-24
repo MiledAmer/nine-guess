@@ -11,6 +11,7 @@ assert.equal(QUESTIONS.length, 500);
 assert.equal(new Set(QUESTIONS.map(q => q.text.toLowerCase())).size, 500, "duplicate question");
 for (const q of QUESTIONS) {
   assert.ok(q.level, `unknown level: ${q.text}`);
+  assert.ok(q.text.startsWith("Name nine "), q.text);
   const names = q.answers.map(a => a.name.toLowerCase());
   assert.ok(names.length > 9, `needs more than 9 answers: ${q.text}`);
   assert.equal(new Set(names).size, names.length, `duplicate answer: ${q.text}`);
@@ -33,7 +34,7 @@ for (const players of [2, 3, 4]) for (let rounds = 1; rounds <= 10; rounds++) {
     assert.equal(new Set(plan.map(t => t.question)).size, plan.length, "repeat inside a game");
     plan.forEach((t, i) => {
       const first = plan[i - i % players];
-      assert.equal(t.question.level, first.level);
+      assert.equal(t.question.level, first.question.level);
       assert.equal(t.withTrap, first.withTrap);
       assert.ok(!t.withTrap || t.question.trap);
     });
